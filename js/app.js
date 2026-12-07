@@ -186,6 +186,8 @@ class App {
     $('openSettings').onclick = () => this.openSettings();
     $('openImport').onclick = () => this.openImport();
     $('openMeetings').onclick = () => this.go(meetingsDb(this).id);
+    $('tabPages').onclick = () => this.setTab('pages');
+    $('tabMeetings').onclick = () => { this.setTab('meetings'); if (!isMeeting(this, this.store.get(this.current)) && !this.store.get(this.current)?.meetings) this.go(meetingsDb(this).id); };
     $('startMeeting').onclick = () => startInstant(this);
     $('scheduleMeeting').onclick = () => scheduleDialog(this);
     $('themeBtn').onclick = () => { this.prefs.theme = document.documentElement.classList.contains('dark') ? 'light' : 'dark'; this.savePrefs(); this.applyTheme(); this.renderPage(); };
@@ -236,10 +238,17 @@ class App {
   }
 
   /* ---------- sidebar ---------- */
+  setTab(tab) {
+    this.tab = tab;
+    $('panePages').classList.toggle('hidden', tab !== 'pages');
+    $('paneMeetings').classList.toggle('hidden', tab !== 'meetings');
+    $('tabPages').classList.toggle('on', tab === 'pages');
+    $('tabMeetings').classList.toggle('on', tab === 'meetings');
+  }
   renderSidebar() {
     const tree = $('pageTree');
     tree.innerHTML = '';
-    const roots = this.store.children(null);
+    const roots = this.store.children(null).filter((p) => !p.meetings);
     if (!roots.length) tree.append(h('div', { class: 'tree-empty' }, 'No pages yet'));
     roots.forEach((p) => tree.append(this.treeNode(p, 0)));
     const favs = this.store.live().filter((p) => p.favorite && !this.store.isTrashed(p));
@@ -247,9 +256,11 @@ class App {
     $('favList').innerHTML = '';
     favs.forEach((p) => $('favList').append(this.treeNode(p, 0, true)));
     localStorage.setItem('hive:expanded', JSON.stringify([...this.expanded]));
-    const up = upcoming(this);
-    $('upSection').classList.toggle('hidden', !up.length);
+    const cur = this.store.get(this.current);
+    this.setTab(cur && (cur.meetings || isMeeting(this, cur)) ? 'meetings' : (this.tab === 'meetings' && !cur ? 'meetings' : (cur ? 'pages' : this.tab || 'pages')));
+    const up = upcoming(this, 6);
     $('upList').innerHTML = '';
+    if (!up.length) $('upList').append(h('div', { class: 'tree-empty' }, 'Nothing scheduled'));
     up.forEach(({ r, i }) => {
       const today = i.start.toDateString() === new Date().toDateString();
       const label = (today ? 'Today ' : i.start.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }) + ' ') + i.start.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -258,6 +269,12 @@ class App {
         h('span', { class: 'ti' }, live ? '🔴' : '🎥'),
         h('span', { class: 'tt' }, h('div', {}, r.title || 'Meeting'), h('div', { style: 'font-size:11px;color:var(--muted)' }, live ? 'In progress · join' : label))));
     });
+    const mdb = meetingsDb(this, false);
+    const notes = mdb ? this.store.children(mdb.id).filter((r) => r.meeting?.endedAt || (r.blocks || []).some((b) => b.html)).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 12) : [];
+    $('notesList').innerHTML = '';
+    if (!notes.length) $('notesList').append(h('div', { class: 'tree-empty' }, 'Notes appear here after meetings'));
+    notes.forEach((r) => $('notesList').append(h('div', { class: 'tree-row' + (r.id === this.current ? ' active' : ''), onclick: () => this.go(r.id) },
+      h('span', { class: 'ti' }, r.icon || '📝'), h('span', { class: 'tt' }, r.title || 'Meeting'))));
   }
   treeNode(p, depth, flat = false) {
     const wrap = h('div');
@@ -372,13 +389,7 @@ class App {
     this.editor = null;
     this.dbView = null;
 
-    if (p.meetings) {
-      page.append(h('div', { class: 'meet-card' },
-        h('div', { class: 'meet-big' }, 'Schedule meetings, meet by video inside Hive, and get the notes written for you.'),
-        h('div', { class: 'btn-row', style: 'margin-top:8px' },
-          h('button', { class: 'btn primary', onclick: () => scheduleDialog(this) }, '📅 Schedule a meeting'),
-          h('button', { class: 'btn', onclick: () => startInstant(this) }, '🎥 Start an instant meeting'))));
-    }
+    if (p.meetings) page.append(this.meetingsHome());
     if (p.kind === 'db') {
       const holder = h('div');
       page.append(holder);
@@ -397,6 +408,32 @@ class App {
       }
     }
     c.scrollTop = scroll;
+  }
+  meetingsHome() {
+    const up = upcoming(this, 5);
+    const list = h('div', { class: 'mh-list' });
+    if (!up.length) list.append(h('div', { class: 'mh-empty' }, 'No upcoming meetings. Schedule one and it shows up here.'));
+    up.forEach(({ r, i }) => {
+      const live = (r.meeting?.liveUntil || 0) > Date.now();
+      const today = i.start.toDateString() === new Date().toDateString();
+      list.append(h('div', { class: 'mh-ev' },
+        h('div', { class: 'mh-bar' }),
+        h('div', { class: 'mh-ev-body', onclick: () => this.go(r.id) },
+          h('div', { class: 'mh-ev-t' }, r.title || 'Meeting'),
+          h('div', { class: 'mh-ev-s' }, (today ? 'Today' : i.start.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })) + ' · ' + i.start.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '–' + i.end.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + (i.attendees ? ' · ' + i.attendees : ''))),
+        h('button', { class: 'btn' + (live ? ' primary' : ''), onclick: () => this.go(r.id, { call: true }) }, live ? 'Join' : 'Start')));
+    });
+    return h('div', {},
+      h('div', { class: 'mh-label' }, '🗓️ Upcoming events'),
+      h('div', { class: 'mh-panel' },
+        h('div', { class: 'mh-left' },
+          h('div', { style: 'font-size:40px' }, '🎥'),
+          h('div', { class: 'mh-left-t' }, 'Meet by video inside Hive. Notes are taken for you.'),
+          h('div', { class: 'btn-row', style: 'justify-content:center' },
+            h('button', { class: 'btn primary', onclick: () => startInstant(this) }, 'Start a meeting now'),
+            h('button', { class: 'btn', onclick: () => scheduleDialog(this) }, 'Schedule'))),
+        list),
+      h('div', { class: 'mh-label', style: 'margin-top:22px' }, '📝 Meeting notes'));
   }
   rowProps(row) {
     const db = this.store.get(row.parentId);

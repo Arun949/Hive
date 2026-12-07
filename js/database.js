@@ -60,7 +60,7 @@ export class DatabaseView {
   constructor(root, dbPage, app, { inline = false } = {}) {
     this.root = root; this.page = dbPage; this.app = app; this.store = app.store; this.inline = inline;
     this.q = '';
-    this.viewId = dbPage.db.views[0]?.id;
+    this.viewId = (dbPage.meetings && dbPage.db.views.find((v) => v.type === 'table')?.id) || dbPage.db.views[0]?.id;
     this.month = new Date(); this.month.setDate(1);
     this.render();
   }
