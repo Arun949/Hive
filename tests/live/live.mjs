@@ -1,0 +1,116 @@
+// Automated check of the LIVE Hive site. Runs in GitHub Actions (see .github/workflows/live-test.yml).
+// Without HIVE_TEST_EMAIL / HIVE_TEST_PASSWORD it only checks that the site loads cleanly.
+// With them it signs in twice (two browsers), starts a call, checks video + chat + Add people,
+// then deletes the test meeting it created.
+import { chromium } from 'playwright';
+import fs from 'node:fs';
+
+const SITE = process.env.HIVE_URL || 'https://arunkumaraluru.dev/Hive/';
+const EMAIL = process.env.HIVE_TEST_EMAIL, PASS = process.env.HIVE_TEST_PASSWORD;
+const OUT = 'shots'; fs.mkdirSync(OUT, { recursive: true });
+const results = []; const errors = [];
+const ok = (name, pass, info = '') => { results.push({ name, pass, info }); console.log((pass ? 'PASS ' : 'FAIL ') + name + (info ? ' - ' + info : '')); };
+
+const browser = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
+const ctx = () => browser.newContext({ viewport: { width: 1400, height: 850 }, permissions: ['camera', 'microphone'] });
+const watch = (page, tag) => {
+  page.on('pageerror', (e) => errors.push(`${tag} page error: ${e.message}`));
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(`${tag} console: ${m.text()}`); });
+};
+let firstCtx = null;
+async function open(tag) {
+  // Each person gets their own browser profile. Local mode shares one (IndexedDB is per profile).
+  const c = (process.env.HIVE_LOCAL && firstCtx) || await ctx(); firstCtx = firstCtx || c;
+  const p = await c.newPage(); watch(p, tag);
+  await p.goto(SITE + '?t=' + Date.now(), { waitUntil: 'networkidle' });
+  return p;
+}
+async function signIn(p) {
+  await p.waitForSelector('input[autocomplete=email], #tabMeetings', { timeout: 20000 });
+  if (!(await p.$('input[autocomplete=email]'))) return; // local mode / already signed in
+  await p.fill('input[autocomplete=email]', EMAIL);
+  await p.fill('input[type=password]', PASS);
+  await p.click('button:has-text("Sign in")');
+  await p.waitForSelector('#tabMeetings', { state: 'visible', timeout: 20000 });
+}
+let meetingId = null, A, B;
+try {
+  // 1. Smoke test
+  A = await open('A');
+  await A.waitForTimeout(3000);
+  const signInShown = await A.$('input[autocomplete=email]');
+  ok('site loads', !!(signInShown || await A.$('#tabMeetings')), await A.title());
+  if (!process.env.HIVE_LOCAL) ok('sign-in page shown to visitors', !!signInShown);
+  await A.screenshot({ path: `${OUT}/1-start.png` });
+
+  if (!EMAIL || !PASS) {
+    console.log('No HIVE_TEST_EMAIL / HIVE_TEST_PASSWORD secrets: skipping sign-in and call tests.');
+  } else {
+    // 2. Sign in
+    await signIn(A);
+    ok('sign in works', true);
+    await A.waitForSelector('#syncStatus');
+    await A.waitForTimeout(2000);
+    if (!process.env.HIVE_LOCAL) ok('synced with team', /team|synced/i.test(await A.textContent('#syncStatus')), await A.textContent('#syncStatus'));
+    await A.screenshot({ path: `${OUT}/2-signed-in.png` });
+
+    // 3. Start a meeting
+    await A.click('#tabMeetings'); await A.click('#startMeeting');
+    await A.waitForSelector('.call', { timeout: 15000 });
+    meetingId = (await A.evaluate(() => location.hash)).replace('#/call/', '');
+    await A.evaluate((id) => window.hive.store.update(id, { title: '[Automated test] ' + new Date().toISOString().slice(0, 16) }), meetingId);
+    ok('start meeting', !!meetingId, meetingId);
+    await A.waitForFunction(() => window.hive.store.dirty.size === 0, null, { timeout: 15000 }); // saved to the team
+    await A.waitForTimeout(1000);
+
+    // 4. Second person joins with the invite link
+    B = await open('B'); await signIn(B);
+    await B.goto(SITE + '#/call/' + meetingId); await B.waitForSelector('.call', { timeout: 15000 });
+    const remote = async (p) => p.evaluate(() => [...document.querySelectorAll('.call video')].some((v) => !v.muted && v.videoWidth > 0));
+    let connected = false;
+    for (let i = 0; i < 30 && !connected; i++) { await A.waitForTimeout(1000); connected = (await remote(A)) && (await remote(B)); }
+    ok('video connects both ways', connected);
+    const people = await A.textContent('.call-side');
+    await A.click('.ptab:has-text("People")');
+    ok('People tab lists 2 people', (await A.$$eval('.call-side .chat-list .msg', (e) => e.length)) >= 2);
+
+    // 5. Chat
+    await B.click('.ptab:has-text("Chat")');
+    await B.fill('.chat-box .chat-input', 'Hello from the automated test');
+    await B.keyboard.press('Enter');
+    await A.click('.ptab:has-text("Chat")');
+    let got = false;
+    for (let i = 0; i < 10 && !got; i++) { await A.waitForTimeout(500); got = (await A.textContent('.call-side')).includes('Hello from the automated test'); }
+    ok('chat delivered', got);
+
+    // 6. Add people
+    await A.click('.cbtn[title="Add people"]');
+    const link = await A.inputValue('.invite-link');
+    ok('Add people panel + invite link', link.endsWith('#/call/' + meetingId), link);
+    await A.screenshot({ path: `${OUT}/3-call.png` });
+    await B.screenshot({ path: `${OUT}/4-call-second-person.png` });
+
+    // 7. Leave
+    await B.click('.cbtn.leave'); await A.waitForTimeout(1500);
+    await A.click('.cbtn.leave'); await A.waitForTimeout(3000);
+    await A.screenshot({ path: `${OUT}/5-after-call.png` });
+  }
+} catch (e) {
+  ok('test run finished without crashing', false, e.message.split('\n')[0]);
+  for (const [p, n] of [[A, 'A'], [B, 'B']]) if (p) await p.screenshot({ path: `${OUT}/crash-${n}.png` }).catch(() => {});
+} finally {
+  if (meetingId && A) {
+    await A.evaluate((id) => window.hive.store.destroy(id), meetingId).catch(() => {});
+    await A.waitForTimeout(2000);
+    console.log('Cleaned up test meeting ' + meetingId);
+  }
+  const ignorable = /favicon|Failed to load resource: the server responded with a status of 404/i;
+  const real = errors.filter((e) => !ignorable.test(e));
+  ok('no JavaScript errors', real.length === 0, real.slice(0, 5).join(' | '));
+  await browser.close();
+  const failed = results.filter((r) => !r.pass);
+  const md = ['## Hive live test', '', `Site: ${SITE}`, '', ...results.map((r) => `- ${r.pass ? '✅' : '❌'} ${r.name}${r.info ? ` (${r.info})` : ''}`)].join('\n');
+  if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, md + '\n');
+  fs.writeFileSync(`${OUT}/results.md`, md + '\n');
+  process.exit(failed.length ? 1 : 0);
+}

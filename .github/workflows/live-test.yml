@@ -1,0 +1,32 @@
+name: Live site test
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["pages-build-deployment"]
+    types: [completed]
+  schedule:
+    - cron: "0 6 * * *"
+concurrency: { group: live-test, cancel-in-progress: false }
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults: { run: { working-directory: tests/live } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: npm install --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - name: Wait for the new version to be live
+        if: github.event_name == 'workflow_run'
+        run: sleep 45
+      - name: Run live test
+        env:
+          HIVE_URL: https://arunkumaraluru.dev/Hive/
+          HIVE_TEST_EMAIL: ${{ secrets.HIVE_TEST_EMAIL }}
+          HIVE_TEST_PASSWORD: ${{ secrets.HIVE_TEST_PASSWORD }}
+        run: node live.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screenshots, path: tests/live/shots }
