@@ -41,6 +41,11 @@ class App {
     }
     try { await this.store.load(); } catch (e) { return this.fatal('Could not load pages: ' + e.message); }
     this.store.setStatus(adapter.label);
+    if (adapter instanceof SupabaseAdapter) {
+      $('accountBox').classList.remove('hidden');
+      $('accountEmail').textContent = adapter.user.email;
+      $('signOutBtn').onclick = async () => { await this.store.flush(); await adapter.signOut(); location.reload(); };
+    }
     if (!this.store.all().length) this.seed();
     $('wsName').textContent = this.prefs.wsName || 'Hive';
     document.title = this.prefs.wsName || 'Hive';
@@ -55,8 +60,9 @@ class App {
   config() {
     const fromFile = window.HIVE_CONFIG || {};
     const local = JSON.parse(localStorage.getItem(CFG_KEY) || '{}');
+    // The team connection in config.js always wins, so nobody gets stuck in browser-only mode by accident.
+    if (fromFile.supabaseUrl && fromFile.supabaseAnonKey && !(local.mode === 'supabase' && local.url)) return { mode: 'supabase', url: fromFile.supabaseUrl, key: fromFile.supabaseAnonKey, fromFile: true };
     if (local.mode) return local;
-    if (fromFile.supabaseUrl && fromFile.supabaseAnonKey) return { mode: 'supabase', url: fromFile.supabaseUrl, key: fromFile.supabaseAnonKey, fromFile: true };
     return { mode: 'local' };
   }
   savePrefs() { localStorage.setItem(PREF_KEY, JSON.stringify(this.prefs)); }
@@ -553,7 +559,7 @@ class App {
           localStorage.setItem(CFG_KEY, JSON.stringify({ mode: 'supabase', url: url.value.trim(), key: key.value.trim() }));
           location.reload();
         } }, 'Connect Supabase'),
-        h('button', { class: 'btn', onclick: () => { localStorage.setItem(CFG_KEY, JSON.stringify({ mode: 'local' })); location.reload(); } }, 'Use this browser only'),
+        cfg.fromFile ? null : h('button', { class: 'btn', onclick: () => { localStorage.setItem(CFG_KEY, JSON.stringify({ mode: 'local' })); location.reload(); } }, 'Use this browser only'),
         signedIn ? h('button', { class: 'btn', onclick: async () => { await adapter.signOut(); location.reload(); } }, 'Sign out') : null),
       signedIn ? h('div', {}, h('label', {}, 'Change your password'), newPass,
         h('div', { class: 'btn-row' }, h('button', { class: 'btn', onclick: async () => {
