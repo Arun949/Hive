@@ -103,7 +103,7 @@ class App {
         } }, 'Email me a sign-in link')),
       msg,
       h('p', { style: 'font-size:13px;color:var(--muted)' }, 'No account? Ask your workspace admin to invite you.'),
-      h('button', { class: 'btn', style: 'font-size:13px', onclick: () => this.openSettings() }, 'Connection settings')));
+      (this.config().fromFile ? null : h('button', { class: 'btn', style: 'font-size:13px', onclick: () => this.openSettings() }, 'Connection settings'))));
     email.focus();
   }
 
@@ -550,16 +550,18 @@ class App {
     const body = h('div', {},
       h('h3', { style: 'margin-top:0' }, 'Where your pages are stored'),
       h('p', {}, cfg.mode === 'supabase' ? '✅ Team sync with Supabase' + (signedIn ? ` (signed in as ${adapter.user.email})` : '') : '💻 This browser only. Teammates can\'t see these pages yet.'),
-      cfg.fromFile ? h('p', { style: 'color:var(--muted);font-size:13px' }, 'Connection comes from config.js in the site, so teammates only need to sign in.') : null,
-      h('label', {}, 'Supabase project URL'), url,
-      h('label', {}, 'Supabase anon public key'), key,
+      
+      cfg.fromFile ? null : h('div', {},
+        h('label', {}, 'Supabase project URL'), url,
+        h('label', {}, 'Supabase anon public key'), key,
+        h('div', { class: 'btn-row' },
+          h('button', { class: 'btn primary', onclick: () => {
+            if (!url.value.trim() || !key.value.trim()) { toast('Fill in both fields'); return; }
+            localStorage.setItem(CFG_KEY, JSON.stringify({ mode: 'supabase', url: url.value.trim(), key: key.value.trim() }));
+            location.reload();
+          } }, 'Connect Supabase'),
+          cfg.fromFile ? null : h('button', { class: 'btn', onclick: () => { localStorage.setItem(CFG_KEY, JSON.stringify({ mode: 'local' })); location.reload(); } }, 'Use this browser only'))),
       h('div', { class: 'btn-row' },
-        h('button', { class: 'btn primary', onclick: () => {
-          if (!url.value.trim() || !key.value.trim()) { toast('Fill in both fields'); return; }
-          localStorage.setItem(CFG_KEY, JSON.stringify({ mode: 'supabase', url: url.value.trim(), key: key.value.trim() }));
-          location.reload();
-        } }, 'Connect Supabase'),
-        cfg.fromFile ? null : h('button', { class: 'btn', onclick: () => { localStorage.setItem(CFG_KEY, JSON.stringify({ mode: 'local' })); location.reload(); } }, 'Use this browser only'),
         signedIn ? h('button', { class: 'btn', onclick: async () => { await adapter.signOut(); location.reload(); } }, 'Sign out') : null),
       signedIn ? h('div', {}, h('label', {}, 'Change your password'), newPass,
         h('div', { class: 'btn-row' }, h('button', { class: 'btn', onclick: async () => {
