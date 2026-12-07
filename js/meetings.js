@@ -179,10 +179,11 @@ class Call {
     this.camBtn = btn('📷', 'Camera on / off', () => this.toggleCam());
     this.shareBtn = btn('🖥️', 'Share your screen', () => this.toggleShare());
     this.notesBtn = btn('📝', 'Automatic notes (live transcript)', () => this.toggleNotes());
+    this.addBtn = btn('👥', 'Add people', () => this.showPeople());
     this.copyBtn = btn('🔗', 'Copy invite link', () => { navigator.clipboard?.writeText(joinLink(this.row.id)); toast('Invite link copied'); });
     const leave = h('button', { class: 'cbtn leave', title: 'Leave meeting', onclick: () => this.leave() }, 'Leave');
     this.clock = h('span', { class: 'call-clock' });
-    const controls = h('div', { class: 'call-controls' }, this.micBtn, this.camBtn, this.shareBtn, this.notesBtn, this.copyBtn, leave);
+    const controls = h('div', { class: 'call-controls' }, this.micBtn, this.camBtn, this.shareBtn, this.notesBtn, this.addBtn, this.copyBtn, leave);
 
     // right panel
     this.chatList = h('div', { class: 'chat-list' });
@@ -197,10 +198,11 @@ class Call {
     this.notesInfo = h('div', { class: 'notes-info' });
     this.notesPane = h('div', { class: 'pane hidden' }, h('div', { class: 'notes-head' }, this.notesInfo, langSel), this.transList, this.interim);
     this.peopleList = h('div', { class: 'chat-list' });
-    this.peoplePane = h('div', { class: 'pane hidden' }, this.peopleList);
+    this.peoplePane = h('div', { class: 'pane hidden' }, this.addPeopleBox(), this.peopleList);
     const tab = (label, pane) => { const t = h('button', { class: 'ptab' }, label); t.onclick = () => { [this.chatPane, this.notesPane, this.peoplePane].forEach((p) => p.classList.toggle('hidden', p !== pane)); this.tabs.querySelectorAll('.ptab').forEach((x) => x.classList.toggle('on', x === t)); if (pane === this.chatPane) this.unread(0); }; return t; };
     this.chatTab = tab('Chat', this.chatPane); this.chatTab.classList.add('on');
-    this.tabs = h('div', { class: 'ptabs' }, this.chatTab, tab('Notes', this.notesPane), tab('People', this.peoplePane));
+    this.peopleTab = tab('People', this.peoplePane);
+    this.tabs = h('div', { class: 'ptabs' }, this.chatTab, tab('Notes', this.notesPane), this.peopleTab);
     const side = h('aside', { class: 'call-side' }, this.tabs, this.chatPane, this.notesPane, this.peoplePane);
 
     this.el = h('div', { class: 'call' },
@@ -457,11 +459,62 @@ class Call {
       h('div', { class: 'msg-t' }, c.text))));
     this.transList.scrollTop = this.transList.scrollHeight;
   }
+  showPeople() { this.peopleTab.click(); setTimeout(() => this.inviteInput?.focus(), 0); }
+  inviteText() {
+    const title = this.row.title || 'Meeting', link = joinLink(this.row.id);
+    return { subject: 'Join my Hive meeting: ' + title,
+      body: `Hi,\n\n${this.name} invited you to join "${title}" on Hive.\n\nJoin here: ${link}\n\nOpen the link in Chrome or Edge, sign in to Hive, and allow camera and microphone.\n` };
+  }
+  inviteEmails() {
+    const list = (this.inviteInput.value || '').split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
+    const bad = list.filter((x) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x));
+    if (!list.length) { toast('Type at least one email address'); this.inviteInput.focus(); return null; }
+    if (bad.length) { toast('Check this address: ' + bad[0]); this.inviteInput.focus(); return null; }
+    return list;
+  }
+  addAttendees(list) {
+    try {
+      const db = meetingsDb(this.app, false), row = this.store.get(this.row.id);
+      const prop = db?.db?.props.find((x) => x.name === 'Attendees');
+      if (!row || !prop) return;
+      row.props = row.props || {};
+      const cur = String(row.props[prop.id] || '').split(/[\s,;]+/).filter(Boolean);
+      const all = [...new Set([...cur, ...list])];
+      if (all.length !== cur.length) { row.props[prop.id] = all.join(', '); this.store.touch(row.id, true); }
+    } catch (e) { console.warn(e); }
+  }
+  addPeopleBox() {
+    this.inviteInput = h('input', { class: 'chat-input', type: 'email', multiple: true, placeholder: 'Email addresses, separated by commas' });
+    const send = (gmail) => {
+      const list = this.inviteEmails(); if (!list) return;
+      const { subject, body } = this.inviteText(), to = list.join(',');
+      const url = gmail
+        ? 'https://mail.google.com/mail/?view=cm&fs=1&to=' + encodeURIComponent(to) + '&su=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body)
+        : 'mailto:' + to.split(',').map(encodeURIComponent).join(',') + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
+      if (gmail) window.open(url, '_blank', 'noopener'); else { const a = h('a', { href: url }); a.click(); }
+      this.addAttendees(list);
+      this.inviteInput.value = '';
+      toast('Invite ready in your email app');
+    };
+    this.inviteInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') send(false); });
+    const link = h('input', { class: 'chat-input invite-link', readonly: true, value: joinLink(this.row.id) });
+    link.onclick = () => link.select();
+    return h('div', { class: 'add-people' },
+      h('div', { class: 'ap-title' }, '👥 Add people'),
+      h('div', { class: 'ap-label' }, 'Invite by email'),
+      this.inviteInput,
+      h('div', { class: 'ap-row' },
+        h('button', { class: 'btn primary', onclick: () => send(false) }, '✉️ Send invite'),
+        h('button', { class: 'btn', title: 'Open a new email in Gmail', onclick: () => send(true) }, 'Gmail')),
+      h('div', { class: 'ap-label' }, 'Or share the link'),
+      h('div', { class: 'ap-row' }, link,
+        h('button', { class: 'btn', onclick: () => { navigator.clipboard?.writeText(joinLink(this.row.id)); toast('Invite link copied'); } }, '🔗 Copy')));
+  }
   renderPeople() {
     this.peopleList.innerHTML = '';
     this.peopleList.append(h('div', { class: 'msg' }, '🟢 ' + this.name + ' (you)'));
     for (const p of this.peers.values()) this.peopleList.append(h('div', { class: 'msg' }, '🟢 ' + p.name));
-    this.peopleList.append(h('div', { class: 'muted-note' }, 'Best for up to about 6 people. Share the invite link so teammates can join.'));
+    this.peopleList.append(h('div', { class: 'muted-note' }, 'Best for up to about 6 people. Teammates need a Hive account to join.'));
   }
 
   /* ---- save notes into the meeting page ---- */

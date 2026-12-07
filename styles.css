@@ -313,3 +313,14 @@ a.btn { text-decoration: none; color: inherit; display: inline-block; }
 .mh-ev-t { font-weight: 600; }
 .mh-ev-s { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 760px) { .mh-panel { grid-template-columns: 1fr; } .mh-left { border-right: 0; border-bottom: 1px solid var(--border); } }
+
+/* Add people (call side panel) */
+.add-people { padding: 12px; margin: 10px 12px 4px; background: #1b1c20; border: 1px solid #2c2d33; border-radius: 10px; display: flex; flex-direction: column; gap: 8px; }
+.add-people .ap-title { font-weight: 600; color: #fff; }
+.add-people .ap-label { font-size: 12px; color: #9ca3af; margin-top: 4px; }
+.add-people .ap-row { display: flex; gap: 6px; align-items: center; }
+.add-people .ap-row .btn { white-space: nowrap; }
+.add-people .invite-link { font-size: 12px; color: #cbd5e1; min-width: 0; }
+.add-people > .chat-input { width: 100%; box-sizing: border-box; }
+.add-people .btn:not(.primary) { background: #2a2b31; color: #e5e7eb; border: 1px solid #3a3b42; }
+.add-people .btn:not(.primary):hover { background: #34353c; }
