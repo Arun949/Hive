@@ -172,7 +172,8 @@ class Call {
   buildUI() {
     this.grid = h('div', { class: 'call-grid' });
     this.localVideo = h('video', { autoplay: true, muted: true, playsinline: true });
-    this.localTile = h('div', { class: 'tile me' }, this.localVideo, h('div', { class: 'tile-name' }, this.name + ' (you)'));
+    this.micMeter = h('span', { class: 'mic-meter' }, h('i'));
+    this.localTile = h('div', { class: 'tile me' }, this.localVideo, h('div', { class: 'tile-name' }, this.micMeter, this.name + ' (you)'));
     this.grid.append(this.localTile);
     const btn = (label, title, fn) => { const b = h('button', { class: 'cbtn', title }, label); b.onclick = fn; return b; };
     this.micBtn = btn('🎤', 'Mute / unmute', () => this.toggleMic());
@@ -180,10 +181,11 @@ class Call {
     this.shareBtn = btn('🖥️', 'Share your screen', () => this.toggleShare());
     this.notesBtn = btn('📝', 'Automatic notes (live transcript)', () => this.toggleNotes());
     this.addBtn = btn('👥', 'Add people', () => this.showPeople());
+    this.devBtn = btn('⚙️', 'Microphone, camera and sound settings', () => this.deviceDialog());
     this.copyBtn = btn('🔗', 'Copy invite link', () => { navigator.clipboard?.writeText(joinLink(this.row.id)); toast('Invite link copied'); });
     const leave = h('button', { class: 'cbtn leave', title: 'Leave meeting', onclick: () => this.leave() }, 'Leave');
     this.clock = h('span', { class: 'call-clock' });
-    const controls = h('div', { class: 'call-controls' }, this.micBtn, this.camBtn, this.shareBtn, this.notesBtn, this.addBtn, this.copyBtn, leave);
+    const controls = h('div', { class: 'call-controls' }, this.micBtn, this.camBtn, this.shareBtn, this.notesBtn, this.addBtn, this.copyBtn, this.devBtn, leave);
 
     // right panel
     this.chatList = h('div', { class: 'chat-list' });
@@ -228,19 +230,21 @@ class Call {
     }
     this.localVideo.srcObject = this.stream;
     this.updateButtons();
+    this.startMeter();
     this.t = new Transport(this.app, this.row.id, (m) => this.onMsg(m));
     try { await this.t.ready; } catch (e) { toast(e.message); }
     this.t.send({ t: 'hello', from: this.me, name: this.name, joined: this.joined });
     this.hb = setInterval(() => this.heartbeat(), 4000);
     this.saveT = setInterval(() => this.save(false), 20000);
     this.markLive();
-    if (window.SpeechRecognition || window.webkitSpeechRecognition) this.toggleNotes(true);
+    if (navigator.brave) this.notesInfo.textContent = 'Brave does not support live transcripts. Use Chrome or Edge for automatic notes. Chat is still saved.';
+    else if (window.SpeechRecognition || window.webkitSpeechRecognition) this.toggleNotes(true);
     else this.notesInfo.textContent = 'Automatic notes need Chrome or Edge. Chat is still saved to the meeting page.';
     window.addEventListener('beforeunload', this.unload = () => { this.save(true); this.t.send({ t: 'bye', from: this.me }); });
   }
   markLive() { this.row.meeting = { ...(this.row.meeting || {}), liveUntil: Date.now() + 30000 }; this.store.touch(this.row.id, true); }
   heartbeat() {
-    this.t.send({ t: 'hb', from: this.me, name: this.name, joined: this.joined });
+    this.t.send({ t: 'hb', from: this.me, name: this.name, joined: this.joined, mic: this.micOn() });
     const now = Date.now();
     for (const [id, p] of this.peers) if (now - p.seen > 15000) this.dropPeer(id);
     if (this.isScribe()) this.markLive();
@@ -263,8 +267,9 @@ class Call {
         this.addPeer(m);
         toast(`${m.name} joined`);
         break;
-      case 'here': case 'hb':
-        if (!p) this.addPeer(m);
+      case 'here': case 'hb': case 'mic':
+        if (!p && m.t !== 'mic') this.addPeer(m);
+        if (p && 'mic' in m) { p.mic = m.mic; p.tile.classList.toggle('muted', m.mic === false); }
         break;
       case 'bye': this.dropPeer(m.from); break;
       case 'sig': this.onSignal(m); break;
@@ -281,7 +286,7 @@ class Call {
   addPeer(m) {
     if (this.peers.has(m.from)) return;
     const video = h('video', { autoplay: true, playsinline: true });
-    const tile = h('div', { class: 'tile' }, video, h('div', { class: 'tile-name' }, m.name));
+    const tile = h('div', { class: 'tile' }, video, h('div', { class: 'tile-name' }, h('span', { class: 'mute-ic', title: 'Microphone off' }, '🔇 '), m.name));
     this.grid.append(tile);
     const pc = new RTCPeerConnection({ iceServers: ICE });
     const peer = { id: m.from, name: m.name, joined: m.joined, seen: Date.now(), pc, video, tile, pending: [] };
@@ -293,7 +298,12 @@ class Call {
     if (!tracks.some((t) => t.kind === 'video')) pc.addTransceiver('video', { direction: 'recvonly' });
     if (this.screen) { const sender = pc.getSenders().find((s) => s.track?.kind === 'video'); sender?.replaceTrack(this.screen.getVideoTracks()[0]); }
     pc.onicecandidate = (e) => { if (e.candidate) this.t.send({ t: 'sig', from: this.me, to: m.from, ice: e.candidate.toJSON() }); };
-    pc.ontrack = (e) => { video.srcObject = e.streams[0] || new MediaStream([e.track]); };
+    pc.ontrack = (e) => {
+      const st = e.streams[0] || new MediaStream([e.track]);
+      if (video.srcObject !== st) video.srcObject = st;
+      video.muted = false;
+      video.play().catch(() => this.soundBlocked());
+    };
     pc.onconnectionstatechange = () => { tile.classList.toggle('weak', ['failed', 'disconnected'].includes(pc.connectionState)); };
     this.layout(); this.renderPeople();
     if (this.me < m.from) this.offer(peer);
@@ -348,12 +358,86 @@ class Call {
     this.notesBtn.classList.toggle('on', this.notesOn);
     this.localTile.classList.toggle('nocam', !v || !v.enabled);
   }
+  micOn() { const a = this.stream?.getAudioTracks()[0]; return !!(a && a.enabled && a.readyState === 'live'); }
+  soundBlocked() {
+    if (this.soundBar) return;
+    this.soundBar = h('button', { class: 'sound-bar', onclick: () => {
+      for (const p of this.peers.values()) { p.video.muted = false; p.video.play().catch(() => {}); }
+      this.soundBar.remove(); this.soundBar = null;
+    } }, '🔊 Your browser paused the sound. Click here to hear the others.');
+    this.el.querySelector('.call-main')?.prepend(this.soundBar) || this.grid.before(this.soundBar);
+  }
+  startMeter() {
+    try { this.meterCtx?.close(); } catch {}
+    clearInterval(this.meterT);
+    const a = this.stream.getAudioTracks()[0];
+    if (!a) { this.micMeter.classList.add('none'); return; }
+    this.micMeter.classList.remove('none');
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const an = ctx.createAnalyser(); an.fftSize = 512;
+    ctx.createMediaStreamSource(new MediaStream([a])).connect(an);
+    this.meterCtx = ctx;
+    const buf = new Uint8Array(an.fftSize); let silentFor = 0, warned = false;
+    this.meterT = setInterval(() => {
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      an.getByteTimeDomainData(buf);
+      let peak = 0; for (const v of buf) peak = Math.max(peak, Math.abs(v - 128));
+      const lvl = Math.min(1, peak / 50);
+      this.micMeter.firstChild.style.height = Math.round((a.enabled ? lvl : 0) * 100) + '%';
+      silentFor = a.enabled && peak < 2 ? silentFor + 1 : 0;
+      if (silentFor === 80 && !warned) { warned = true; toast("Hive isn't getting any sound from your microphone. Click ⚙️ to pick another microphone."); }
+    }, 100);
+  }
+  async deviceDialog() {
+    let devs = [];
+    try { devs = await navigator.mediaDevices.enumerateDevices(); } catch {}
+    const cur = (k) => this.stream.getTracks().find((t) => t.kind === k)?.getSettings().deviceId;
+    const sel = (kind, k) => {
+      const list = devs.filter((d) => d.kind === kind);
+      const s = h('select', { class: 'dev-sel' }, ...list.map((d, i) => h('option', { value: d.deviceId }, d.label || `${kind === 'audioinput' ? 'Microphone' : kind === 'videoinput' ? 'Camera' : 'Speaker'} ${i + 1}`)));
+      if (k && cur(k)) s.value = cur(k);
+      if (!list.length) s.append(h('option', {}, 'None found'));
+      return s;
+    };
+    const mic = sel('audioinput', 'audio'), cam = sel('videoinput', 'video'), spk = sel('audiooutput');
+    if (this.sinkId) spk.value = this.sinkId;
+    const level = h('div', { class: 'dev-level' }, h('i'));
+    const mirror = setInterval(() => { level.firstChild.style.width = this.micMeter.firstChild.style.height || '0%'; }, 100);
+    modal('Microphone, camera and sound', h('div', {},
+      h('label', {}, 'Microphone'), mic, level,
+      h('p', { class: 'muted', style: 'font-size:12px;margin:4px 0 10px' }, 'Speak: the green bar should move. If it does not, pick another microphone, or check that your system lets this browser use the mic.'),
+      h('label', {}, 'Camera'), cam,
+      'setSinkId' in HTMLMediaElement.prototype ? [h('label', {}, 'Speaker'), spk] : null,
+      h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', onclick: async () => {
+        await this.switchDevice('audio', mic.value); await this.switchDevice('video', cam.value);
+        if ('setSinkId' in HTMLMediaElement.prototype && spk.value) { this.sinkId = spk.value; for (const p of this.peers.values()) p.video.setSinkId(spk.value).catch(() => {}); }
+        closeModal();
+      } }, 'Done'))), { onClose: () => clearInterval(mirror) });
+  }
+  async switchDevice(kind, deviceId) {
+    const old = this.stream.getTracks().find((t) => t.kind === kind);
+    if (!deviceId || deviceId === 'None found' || old?.getSettings().deviceId === deviceId) return;
+    try {
+      const c = kind === 'audio' ? { audio: { deviceId: { exact: deviceId }, echoCancellation: true, noiseSuppression: true } } : { video: { deviceId: { exact: deviceId }, width: 1280, height: 720 } };
+      const track = (await navigator.mediaDevices.getUserMedia(c)).getTracks()[0];
+      if (old) { track.enabled = old.enabled; this.stream.removeTrack(old); old.stop(); }
+      this.stream.addTrack(track);
+      for (const p of this.peers.values()) {
+        const tr = p.pc.getTransceivers().find((t) => (t.sender.track?.kind || t.receiver.track?.kind) === kind);
+        if (tr) { if (tr.direction === 'recvonly') { tr.direction = 'sendrecv'; await tr.sender.replaceTrack(track); this.offer(p); } else await tr.sender.replaceTrack(track); }
+      }
+      if (kind === 'audio') { this.startMeter(); if (this.notesOn) this.startRec(); }
+      if (kind === 'video' && !this.screen) this.localVideo.srcObject = this.stream;
+      this.updateButtons(); toast(kind === 'audio' ? 'Microphone switched' : 'Camera switched');
+    } catch (e) { toast('Could not switch: ' + e.message); }
+  }
   toggleMic() {
     const a = this.stream.getAudioTracks()[0];
     if (!a) return toast('No microphone available');
     a.enabled = !a.enabled;
     if (this.notesOn) { a.enabled ? this.startRec() : this.stopRec(); }
     this.updateButtons();
+    this.t?.send({ t: 'mic', from: this.me, mic: a.enabled });
   }
   toggleCam() {
     const v = this.stream.getVideoTracks()[0];
@@ -438,7 +522,13 @@ class Call {
       }
       this.interim.textContent = interim ? `${this.name}: ${interim}…` : '';
     };
-    r.onerror = (e) => { if (e.error === 'not-allowed') { this.notesOn = false; this.notesInfo.textContent = 'Microphone permission is needed for automatic notes.'; this.updateButtons(); } };
+    r.onerror = (e) => {
+      if (['network', 'service-not-allowed', 'audio-capture', 'language-not-supported'].includes(e.error)) {
+        this.notesOn = false; this.rec = null; this.updateButtons();
+        this.notesInfo.textContent = e.error === 'language-not-supported' ? 'This language is not supported for live transcripts here. Pick another language and turn notes on again.' : 'Live transcript is not available in this browser (' + e.error + '). Chat is still saved.';
+        return;
+      }
+      if (e.error === 'not-allowed') { this.notesOn = false; this.notesInfo.textContent = 'Microphone permission is needed for automatic notes.'; this.updateButtons(); } };
     r.onend = () => { if (this.rec === r && this.notesOn) setTimeout(() => { if (this.rec === r) try { r.start(); } catch {} }, 300); };
     this.rec = r;
     try { r.start(); } catch {}
@@ -540,7 +630,7 @@ class Call {
     const scribe = this.isScribe();
     if (scribe || this.peers.size === 0) this.save(true);
     this.t?.send({ t: 'bye', from: this.me });
-    this.stopRec(); this.stopShare();
+    this.stopRec(); this.stopShare(); clearInterval(this.meterT); try { this.meterCtx?.close(); } catch {}
     this.stream?.getTracks().forEach((t) => t.stop());
     for (const p of this.peers.values()) p.pc.close();
     clearInterval(this.hb); clearInterval(this.saveT); clearInterval(this.tick);

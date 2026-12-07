@@ -324,3 +324,14 @@ a.btn { text-decoration: none; color: inherit; display: inline-block; }
 .add-people > .chat-input { width: 100%; box-sizing: border-box; }
 .add-people .btn:not(.primary) { background: #2a2b31; color: #e5e7eb; border: 1px solid #3a3b42; }
 .add-people .btn:not(.primary):hover { background: #34353c; }
+/* Call: sound, mic meter, devices */
+body:has(.call:not(.hidden)) #overlay { z-index: 50; }
+.mic-meter { display: inline-block; width: 6px; height: 12px; margin-right: 6px; background: #374151; border-radius: 2px; position: relative; vertical-align: -1px; overflow: hidden; }
+.mic-meter i { position: absolute; left: 0; right: 0; bottom: 0; height: 0; background: #22c55e; transition: height .08s; }
+.mic-meter.none { display: none; }
+.tile .mute-ic { display: none; }
+.tile.muted .mute-ic { display: inline; }
+.sound-bar { display: block; margin: 0 auto 10px; background: #f59e0b; color: #111; border: 0; border-radius: 8px; padding: 10px 16px; font-weight: 600; cursor: pointer; }
+.dev-sel { width: 100%; padding: 6px 8px; border: 1px solid var(--border, #ddd); border-radius: 6px; background: var(--bg, #fff); color: var(--text, #111); margin-bottom: 6px; }
+.dev-level { height: 6px; background: #e5e7eb; border-radius: 3px; overflow: hidden; }
+.dev-level i { display: block; height: 100%; width: 0; background: #22c55e; transition: width .08s; }
