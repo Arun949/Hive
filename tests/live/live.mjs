@@ -31,7 +31,11 @@ async function signIn(p) {
   await p.fill('input[autocomplete=email]', EMAIL);
   await p.fill('input[type=password]', PASS);
   await p.click('button:has-text("Sign in")');
-  await p.waitForSelector('#tabMeetings', { state: 'visible', timeout: 20000 });
+  try { await p.waitForSelector('#tabMeetings', { state: 'visible', timeout: 20000 }); }
+  catch (e) {
+    const msg = await p.evaluate(() => [...document.querySelectorAll('#content p')].map((x) => x.textContent.trim()).filter(Boolean).join(' | '));
+    throw new Error('Sign-in did not finish. Message on screen: ' + (msg || '(none)'));
+  }
 }
 let meetingId = null, A, B;
 try {
