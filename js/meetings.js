@@ -22,6 +22,20 @@ export function meetingsDb(app, create = true) {
     ] } });
   return db;
 }
+// "Type" (Meeting / Reminder) was added later: make sure older Meetings databases have it.
+export function ensureTypeProp(app) {
+  const db = meetingsDb(app, false);
+  if (!db || db.db.props.some((p) => p.name === 'Type')) return db;
+  db.db.props.push({ id: uid(), name: 'Type', type: 'select', options: [{ id: uid(), name: 'Meeting', color: 'blue' }, { id: uid(), name: 'Reminder', color: 'orange' }] });
+  app.store.touch(db.id);
+  return db;
+}
+export function isReminder(app, row) {
+  const db = row && app.store.get(row.parentId);
+  const pid = db?.db && propId(db, 'Type');
+  const v = pid && row.props?.[pid];
+  return !!(v && db.db.props.find((p) => p.id === pid)?.options?.find((o) => o.id === v)?.name === 'Reminder');
+}
 const propId = (db, name) => db.db.props.find((p) => p.name === name)?.id;
 const optId = (db, prop, name) => db.db.props.find((p) => p.name === prop)?.options?.find((o) => o.name === name)?.id;
 
@@ -40,14 +54,14 @@ export function meetingInfo(app, row) {
     if (isNaN(start)) start = null;
   }
   const statusName = db.db.props.find((p) => p.name === 'Status')?.options?.find((o) => o.id === g('Status'))?.name || '';
-  return { date, time, duration, start, end: start && new Date(start.getTime() + duration * 60000), attendees: g('Attendees') || '', status: statusName };
+  return { date, time, allDay: !time, reminder: isReminder(app, row), duration, start, end: start && new Date(start.getTime() + duration * 60000), attendees: g('Attendees') || '', status: statusName };
 }
 export function upcoming(app, n = 4) {
   const db = meetingsDb(app, false);
   if (!db) return [];
   const now = Date.now() - 60 * 60000;
   return app.store.children(db.id).map((r) => ({ r, i: meetingInfo(app, r) }))
-    .filter((x) => x.i.start && x.i.end.getTime() > now && x.i.status !== 'Cancelled' && x.i.status !== 'Done')
+    .filter((x) => x.i.start && (x.i.reminder ? x.i.start.getTime() + (x.i.allDay ? 86400000 : 3600000) : x.i.end.getTime()) > now && x.i.status !== 'Cancelled' && x.i.status !== 'Done')
     .sort((a, b) => a.i.start - b.i.start).slice(0, n);
 }
 const pad = (n) => String(n).padStart(2, '0');
@@ -58,7 +72,8 @@ export const joinLink = (id) => location.origin + location.pathname + '#/call/' 
 
 function createMeeting(app, { title, date, time, duration, attendees, agenda }) {
   const db = meetingsDb(app);
-  const props = { [propId(db, 'Date')]: date, [propId(db, 'Time')]: time, [propId(db, 'Duration (min)')]: duration, [propId(db, 'Attendees')]: attendees, [propId(db, 'Status')]: optId(db, 'Status', 'Scheduled') };
+  ensureTypeProp(app);
+  const props = { [propId(db, 'Date')]: date, [propId(db, 'Time')]: time, [propId(db, 'Duration (min)')]: duration, [propId(db, 'Attendees')]: attendees, [propId(db, 'Status')]: optId(db, 'Status', 'Scheduled'), [propId(db, 'Type')]: optId(db, 'Type', 'Meeting') };
   const blocks = [{ id: uid(), type: 'h2', html: 'Agenda' }];
   const items = (agenda || '').split('\n').map((s) => s.trim()).filter(Boolean);
   (items.length ? items : ['']).forEach((a) => blocks.push({ id: uid(), type: 'bullet', html: esc(a) }));
@@ -66,9 +81,10 @@ function createMeeting(app, { title, date, time, duration, attendees, agenda }) 
   return app.store.create({ parentId: db.id, title: title || 'Meeting', icon: '🎥', props, blocks });
 }
 
-export function scheduleDialog(app, { instant = false } = {}) {
+export function scheduleDialog(app, { instant = false, day = null } = {}) {
   const now = new Date();
   now.setMinutes(Math.ceil(now.getMinutes() / 15) * 15, 0, 0);
+  if (day) { const [y, mo, d] = day.split('-').map(Number); now.setFullYear(y, mo - 1, d); if (day !== isoDate(new Date())) now.setHours(10, 0, 0, 0); }
   const title = h('input', { type: 'text', placeholder: 'Weekly sync', value: '' });
   const date = h('input', { type: 'date', value: isoDate(now), style: 'padding:8px;border:1px solid var(--border);border-radius:6px;background:var(--bg-soft)' });
   const time = h('input', { type: 'time', value: hhmm(now), style: 'padding:8px;border:1px solid var(--border);border-radius:6px;background:var(--bg-soft)' });
@@ -91,6 +107,74 @@ export function scheduleDialog(app, { instant = false } = {}) {
       h('button', { class: 'btn primary', onclick: () => go(false) }, 'Schedule'),
       h('button', { class: 'btn', onclick: () => go(true) }, '🎥 Start now instead'))));
   if (instant) go(true); else title.focus();
+}
+
+/* ---------------- Reminders ---------------- */
+export function reminderDialog(app, { day = null } = {}) {
+  const dayVal = day || isoDate(new Date());
+  const fld = 'padding:8px;border:1px solid var(--border);border-radius:6px;background:var(--bg-soft)';
+  const title = h('input', { type: 'text', placeholder: 'Call the installer, send pilot agreement…' });
+  const date = h('input', { type: 'date', value: dayVal, style: fld });
+  const time = h('input', { type: 'time', value: '09:00', style: fld });
+  const allDay = h('input', { type: 'checkbox' });
+  allDay.onchange = () => { time.disabled = allDay.checked; };
+  const note = h('textarea', { rows: 3, placeholder: 'Details (optional)' });
+  const save = () => {
+    const db = ensureTypeProp(app) || meetingsDb(app);
+    ensureTypeProp(app);
+    const props = { [propId(db, 'Date')]: date.value, [propId(db, 'Time')]: allDay.checked ? '' : time.value, [propId(db, 'Duration (min)')]: 0, [propId(db, 'Status')]: optId(db, 'Status', 'Scheduled'), [propId(db, 'Type')]: optId(db, 'Type', 'Reminder') };
+    const blocks = [{ id: uid(), type: 'p', html: esc(note.value.trim()) }];
+    app.store.create({ parentId: db.id, title: title.value.trim() || 'Reminder', icon: '🔔', props, blocks });
+    closeModal();
+    toast('Reminder set for ' + new Date(date.value + 'T00:00').toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }) + (allDay.checked ? '' : ' at ' + time.value));
+    if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
+    app.renderPage?.();
+  };
+  title.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
+  modal('Add a reminder', h('div', {},
+    h('label', {}, 'Remind me to'), title,
+    h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end' },
+      h('div', {}, h('label', {}, 'Date'), date), h('div', {}, h('label', {}, 'Time'), time),
+      h('label', { style: 'display:flex;gap:6px;align-items:center;margin-bottom:8px' }, allDay, 'All day')),
+    h('label', {}, 'Note'), note,
+    h('p', { class: 'muted', style: 'font-size:12px' }, 'Hive pops up the reminder at that time while Hive is open in a tab. It is shared with your team.'),
+    h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', onclick: save }, '🔔 Save reminder'))));
+  title.focus();
+}
+export function reminderCard(app, row) {
+  const i = meetingInfo(app, row);
+  const db = app.store.get(row.parentId);
+  const done = i.status === 'Done';
+  const when = i.start ? i.start.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + (i.allDay ? ' · all day' : ' · ' + i.time) : 'No date set';
+  const gcal = i.start ? `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent('🔔 ' + (row.title || 'Reminder'))}&dates=${i.allDay ? i.date.replace(/-/g, '') + '/' + isoDate(new Date(i.start.getTime() + 86400000)).replace(/-/g, '') : utcStamp(i.start) + '/' + utcStamp(new Date(i.start.getTime() + 15 * 60000))}` : null;
+  return h('div', { class: 'meet-card rem-card' },
+    h('div', { class: 'meet-when' }, '🔔 ' + when + (done ? ' · done' : '')),
+    h('div', { class: 'btn-row' },
+      h('button', { class: 'btn' + (done ? '' : ' primary'), onclick: () => { row.props[propId(db, 'Status')] = optId(db, 'Status', done ? 'Scheduled' : 'Done'); app.store.touch(row.id); app.renderPage(); } }, done ? '↺ Mark not done' : '✓ Mark done'),
+      gcal && h('a', { class: 'btn', href: gcal, target: '_blank', rel: 'noopener' }, '📆 Add to Google Calendar')));
+}
+// Pops up reminders that are due while Hive is open.
+export function startReminderWatch(app) {
+  const KEY = 'hive:reminded';
+  const seen = new Set(JSON.parse(localStorage.getItem(KEY) || '[]'));
+  const check = () => {
+    const db = meetingsDb(app, false); if (!db) return;
+    const now = Date.now();
+    for (const r of app.store.children(db.id)) {
+      if (seen.has(r.id) || !isReminder(app, r)) continue;
+      const i = meetingInfo(app, r);
+      if (!i.start || i.status === 'Done' || i.status === 'Cancelled') continue;
+      const t = i.start.getTime();
+      if (t > now || now - t > 12 * 3600000) continue;
+      seen.add(r.id); localStorage.setItem(KEY, JSON.stringify([...seen].slice(-300)));
+      toast('🔔 ' + (r.title || 'Reminder'));
+      if ('Notification' in window && Notification.permission === 'granted') {
+        try { const n = new Notification('🔔 ' + (r.title || 'Reminder'), { body: 'Hive reminder' + (i.allDay ? ' for today' : ' · ' + i.time), tag: r.id }); n.onclick = () => { window.focus(); app.go(r.id); }; } catch {}
+      }
+    }
+  };
+  setTimeout(check, 3000);
+  setInterval(check, 30000);
 }
 
 export function startInstant(app) {

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Team Workspace</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🗂️</text></svg>" />
-  <link rel="stylesheet" href="styles.css?v=9" />
+  <link rel="stylesheet" href="styles.css?v=10" />
 </head>
 <body>
   <div id="app">
@@ -24,6 +24,8 @@
       <div id="paneMeetings" class="hidden">
         <button class="sb-item" id="startMeeting"><span>🎥</span> Start a meeting now</button>
         <button class="sb-item" id="scheduleMeeting"><span>🗓️</span> Schedule a meeting</button>
+        <button class="sb-item" id="openCalendar"><span>📆</span> Calendar</button>
+        <button class="sb-item" id="addReminder"><span>🔔</span> Add a reminder</button>
         <button class="sb-item" id="openMeetings"><span>📅</span> All meetings</button>
         <div class="sb-section"><div class="sb-label">Upcoming events</div><div id="upList"></div></div>
         <div class="sb-section"><div class="sb-label">Meeting notes</div><div id="notesList"></div></div>
@@ -71,6 +73,6 @@
   <input type="file" id="fileInput" class="hidden" multiple />
 
   <script src="config.js?v=3"></script>
-  <script type="module" src="js/app.js?v=9"></script>
+  <script type="module" src="js/app.js?v=10"></script>
 </body>
 </html>

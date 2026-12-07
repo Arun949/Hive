@@ -335,3 +335,10 @@ body:has(.call:not(.hidden)) #overlay { z-index: 50; }
 .dev-sel { width: 100%; padding: 6px 8px; border: 1px solid var(--border, #ddd); border-radius: 6px; background: var(--bg, #fff); color: var(--text, #111); margin-bottom: 6px; }
 .dev-level { height: 6px; background: #e5e7eb; border-radius: 3px; overflow: hidden; }
 .dev-level i { display: block; height: 100%; width: 0; background: #22c55e; transition: width .08s; }
+/* Calendar + reminders */
+.cal .cal-item.rem { background: #fff7ed; box-shadow: 0 0 0 1px #fdba74; color: #9a3412; }
+html.dark .cal .cal-item.rem { background: #3b2412; color: #fdba74; box-shadow: 0 0 0 1px #9a3412; }
+.mh-bar.rem { background: #f59e0b !important; }
+.rem-card .meet-when { font-weight: 600; }
+.cal .cal-d { cursor: pointer; }
+.cal .cal-d:hover { background: var(--bg-soft, rgba(0,0,0,.03)); }

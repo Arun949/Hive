@@ -60,7 +60,8 @@ export class DatabaseView {
   constructor(root, dbPage, app, { inline = false } = {}) {
     this.root = root; this.page = dbPage; this.app = app; this.store = app.store; this.inline = inline;
     this.q = '';
-    this.viewId = (dbPage.meetings && dbPage.db.views.find((v) => v.type === 'table')?.id) || dbPage.db.views[0]?.id;
+    const want = dbPage.meetings && (app.wantView || 'table'); app.wantView = null;
+    this.viewId = (want && dbPage.db.views.find((v) => v.type === want)?.id) || dbPage.db.views[0]?.id;
     this.month = new Date(); this.month.setDate(1);
     this.render();
   }
@@ -336,10 +337,17 @@ export class DatabaseView {
       const d = new Date(start); d.setDate(start.getDate() + i);
       const key = iso(d);
       const cell = h('div', { class: 'cal-d' + (d.getMonth() !== m.getMonth() ? ' other' : '') + (key === today ? ' today' : '') }, h('span', { class: 'dn' }, d.getDate()));
-      rows.filter((r) => (getVal(r, prop) || '').slice(0, 10) === key).forEach((r) =>
-        cell.append(h('div', { class: 'cal-item', onclick: (e) => { e.stopPropagation(); this.app.go(r.id); } }, (r.icon ? r.icon + ' ' : '') + (r.title || 'Untitled'))));
-      cell.addEventListener('dblclick', () => this.newRow({ [prop.id]: key }, true));
-      cell.title = 'Double-click to add';
+      const timeProp = this.page.meetings && this.db.props.find((p) => p.name === 'Time');
+      const tm = (r) => (timeProp && String(r.props?.[timeProp.id] || '').trim()) || '';
+      rows.filter((r) => (getVal(r, prop) || '').slice(0, 10) === key).sort((a, b) => (tm(a) || '00').localeCompare(tm(b) || '00')).forEach((r) =>
+        cell.append(h('div', { class: 'cal-item' + (r.icon === '🔔' ? ' rem' : ''), title: r.title || '', onclick: (e) => { e.stopPropagation(); this.app.go(r.id); } }, (tm(r) ? tm(r) + ' ' : '') + (r.icon ? r.icon + ' ' : '') + (r.title || 'Untitled'))));
+      if (this.page.meetings && this.app.calendarDayMenu) {
+        cell.addEventListener('click', () => this.app.calendarDayMenu(key, cell));
+        cell.title = 'Click to add a meeting or reminder';
+      } else {
+        cell.addEventListener('dblclick', () => this.newRow({ [prop.id]: key }, true));
+        cell.title = 'Double-click to add';
+      }
       cal.append(cell);
     }
     this.body.append(cal);
