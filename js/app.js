@@ -1,0 +1,577 @@
+import { Store, LocalAdapter, SupabaseAdapter, uid } from './store.js';
+import { h, esc, textOf, blocksToMd, timeAgo, safeUrl } from './util.js';
+import { menu, modal, closeModal, modalOpen, toast, emojiPicker, textPrompt, confirmBox } from './ui.js';
+import { Editor, imageFileToSrc } from './editor.js';
+import { DatabaseView, displayText } from './database.js';
+import { collectFiles, buildPages } from './importer.js';
+
+const $ = (id) => document.getElementById(id);
+const CFG_KEY = 'hive:config';
+const PREF_KEY = 'hive:prefs';
+
+const COVERS = [
+  'linear-gradient(135deg,#0f766e,#5eead4)', 'linear-gradient(135deg,#7c3aed,#f472b6)', 'linear-gradient(135deg,#f59e0b,#ef4444)',
+  'linear-gradient(135deg,#1e3a8a,#38bdf8)', 'linear-gradient(135deg,#14532d,#a3e635)', 'linear-gradient(135deg,#334155,#94a3b8)',
+];
+
+class App {
+  store = new Store();
+  current = null;
+  expanded = new Set(JSON.parse(localStorage.getItem('hive:expanded') || '[]'));
+  prefs = JSON.parse(localStorage.getItem(PREF_KEY) || '{}');
+
+  async start() {
+    this.applyTheme();
+    this.bindChrome();
+    const cfg = this.config();
+    let adapter;
+    if (cfg.mode === 'supabase' && cfg.url && cfg.key) {
+      adapter = new SupabaseAdapter(cfg.url, cfg.key);
+      try {
+        await this.store.init(adapter);
+      } catch (e) {
+        return this.fatal('Could not reach Supabase: ' + e.message);
+      }
+      if (/access_token|error_description/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
+      if (!adapter.signedIn) return this.signInScreen(adapter);
+      this.store.userName = adapter.user.email;
+    } else {
+      adapter = new LocalAdapter();
+      await this.store.init(adapter);
+    }
+    try { await this.store.load(); } catch (e) { return this.fatal('Could not load pages: ' + e.message); }
+    this.store.setStatus(adapter.label);
+    if (!this.store.all().length) this.seed();
+    $('wsName').textContent = this.prefs.wsName || 'Hive';
+    document.title = this.prefs.wsName || 'Hive';
+    this.store.on((ev) => this.onStoreEvent(ev));
+    window.addEventListener('hashchange', () => this.route());
+    window.addEventListener('beforeunload', (e) => { if (this.store.dirty.size) { this.store.flush(); e.preventDefault(); } });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.store.flush(); });
+    this.renderSidebar();
+    this.route();
+  }
+
+  config() {
+    const fromFile = window.HIVE_CONFIG || {};
+    const local = JSON.parse(localStorage.getItem(CFG_KEY) || '{}');
+    if (local.mode) return local;
+    if (fromFile.supabaseUrl && fromFile.supabaseAnonKey) return { mode: 'supabase', url: fromFile.supabaseUrl, key: fromFile.supabaseAnonKey, fromFile: true };
+    return { mode: 'local' };
+  }
+  savePrefs() { localStorage.setItem(PREF_KEY, JSON.stringify(this.prefs)); }
+  applyTheme() {
+    const dark = this.prefs.theme ? this.prefs.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+    document.documentElement.classList.toggle('dark', dark);
+  }
+  fatal(msg) {
+    $('content').innerHTML = '';
+    $('content').append(h('div', { class: 'page' }, h('h2', {}, 'Something went wrong'), h('p', {}, msg),
+      h('div', { class: 'btn-row' }, h('button', { class: 'btn', onclick: () => location.reload() }, 'Retry'),
+        h('button', { class: 'btn', onclick: () => this.openSettings() }, 'Settings'))));
+  }
+
+  signInScreen(adapter) {
+    $('sidebar').classList.add('hidden');
+    const email = h('input', { type: 'text', placeholder: 'you@company.com', autocomplete: 'email' });
+    const pass = h('input', { type: 'password', placeholder: 'Password', autocomplete: 'current-password' });
+    const msg = h('p', { style: 'color:var(--muted);min-height:1.5em' });
+    const go = async () => {
+      msg.textContent = 'Signing in…';
+      try { await adapter.signIn(email.value.trim(), pass.value); location.reload(); }
+      catch (e) { msg.textContent = e.message; }
+    };
+    pass.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+    $('content').innerHTML = '';
+    $('content').append(h('div', { class: 'page', style: 'max-width:420px' },
+      h('div', { style: 'font-size:48px' }, '🐝'),
+      h('h1', {}, 'Sign in to ' + (this.prefs.wsName || 'Hive')),
+      h('div', { class: 'modal-body', style: 'padding:0' },
+        h('label', {}, 'Email'), email, h('label', {}, 'Password'), pass),
+      h('div', { class: 'btn-row' },
+        h('button', { class: 'btn primary', onclick: go }, 'Sign in'),
+        h('button', { class: 'btn', onclick: async () => {
+          if (!email.value.trim()) { msg.textContent = 'Type your email first.'; return; }
+          try { await adapter.magicLink(email.value.trim()); msg.textContent = 'Check your inbox for a sign-in link.'; }
+          catch (e) { msg.textContent = e.message; }
+        } }, 'Email me a sign-in link')),
+      msg,
+      h('p', { style: 'font-size:13px;color:var(--muted)' }, 'No account? Ask your workspace admin to invite you.'),
+      h('button', { class: 'btn', style: 'font-size:13px', onclick: () => this.openSettings() }, 'Connection settings')));
+    email.focus();
+  }
+
+  seed() {
+    const welcome = this.store.create({ title: 'Welcome to Hive', icon: '🐝' });
+    const tasks = this.store.create({ title: 'Team tasks', icon: '✅', kind: 'db', parentId: welcome.id });
+    welcome.blocks = [
+      { id: uid(), type: 'p', html: 'This is your team workspace. Everything here is a <b>page</b>, and pages can hold other pages.' },
+      { id: uid(), type: 'h2', html: 'Getting started' },
+      { id: uid(), type: 'todo', html: "Type <code>/</code> in any line to add headings, lists, to-dos, toggles, images, sub-pages or databases", checked: false },
+      { id: uid(), type: 'todo', html: 'Use Markdown shortcuts: <code>#</code> heading, <code>-</code> list, <code>[]</code> to-do, <code>&gt;</code> toggle, <code>```</code> code', checked: false },
+      { id: uid(), type: 'todo', html: 'Drag the ⋮⋮ handle to move blocks, click it for more options', checked: false },
+      { id: uid(), type: 'todo', html: 'Press <b>Ctrl K</b> to search every page', checked: false },
+      { id: uid(), type: 'todo', html: 'Bring your Notion pages over with <b>Import</b> in the sidebar', checked: false },
+      { id: uid(), type: 'callout', icon: '💡', html: 'Open <b>Settings &amp; sync</b> to connect Supabase so your whole team shares the same workspace.' },
+      { id: uid(), type: 'toggle', html: 'Keyboard shortcuts', body: 'Ctrl+B bold · Ctrl+I italic · Ctrl+U underline · Ctrl+E code · Ctrl+K link · Ctrl+Shift+H highlight · Ctrl+D duplicate block · Shift+Enter line break', open: false },
+      { id: uid(), type: 'page', pageId: tasks.id, html: '' },
+    ];
+    const st = tasks.db.props.find((p) => p.type === 'select');
+    const dt = tasks.db.props.find((p) => p.type === 'date');
+    const today = new Date().toISOString().slice(0, 10);
+    [['Try the board view', 1], ['Invite the team', 0], ['Import Notion pages', 0]].forEach(([t, s]) =>
+      this.store.create({ parentId: tasks.id, title: t, props: { [st.id]: st.options[s].id, [dt.id]: today } }));
+    this.store.touch(welcome.id, true);
+  }
+
+  /* ---------- events ---------- */
+  onStoreEvent(ev) {
+    if (ev.status != null) {
+      const s = $('syncStatus');
+      s.textContent = ev.status;
+      s.classList.toggle('err', !!ev.err);
+      return;
+    }
+    clearTimeout(this.sbT);
+    this.sbT = setTimeout(() => this.renderSidebar(), 50);
+    if (ev.remote) {
+      const cur = this.current && this.store.get(this.current);
+      const affects = !ev.id || ev.id === this.current || (cur && (cur.kind === 'db' || this.store.get(ev.id)?.parentId === this.current));
+      if (affects) {
+        if (document.activeElement && $('content').contains(document.activeElement) && document.activeElement.isContentEditable) this.pendingRemote = true;
+        else this.renderPage();
+      }
+    }
+  }
+  onLocalEdit(id) {
+    const p = this.store.get(id);
+    if (p) { p.updatedBy = this.store.userName || ''; }
+    $('updatedAt').textContent = 'Edited just now';
+  }
+
+  bindChrome() {
+    $('collapseSidebar').onclick = () => { $('app').classList.add('sb-hidden'); };
+    $('expandSidebar').onclick = () => { $('app').classList.remove('sb-hidden'); };
+    $('newRootPage').onclick = $('newPageBottom').onclick = () => { const p = this.store.create({}); this.go(p.id, { focusTitle: true }); };
+    $('newDbBottom').onclick = () => { const p = this.store.create({ kind: 'db', title: '' }); this.go(p.id, { focusTitle: true }); };
+    $('openSearch').onclick = () => this.openSearch();
+    $('openTrash').onclick = () => this.openTrash();
+    $('openSettings').onclick = () => this.openSettings();
+    $('openImport').onclick = () => this.openImport();
+    $('themeBtn').onclick = () => { this.prefs.theme = document.documentElement.classList.contains('dark') ? 'light' : 'dark'; this.savePrefs(); this.applyTheme(); this.renderPage(); };
+    $('favBtn').onclick = () => { const p = this.store.get(this.current); if (p) { this.store.update(p.id, { favorite: !p.favorite }); this.renderTopbar(); } };
+    $('moreBtn').onclick = (e) => this.pageMenu(e.currentTarget);
+    $('wsName').onclick = (e) => textPrompt(e.currentTarget, { value: this.prefs.wsName || 'Hive', placeholder: 'Workspace name', onSubmit: (v) => { this.prefs.wsName = v || 'Hive'; this.savePrefs(); $('wsName').textContent = this.prefs.wsName; document.title = this.prefs.wsName; } });
+    document.addEventListener('keydown', (e) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && (e.key === 'k' || e.key === 'p') && !e.target.closest?.('.bc')) { e.preventDefault(); this.openSearch(); }
+      if (mod && e.key === '\\') { e.preventDefault(); $('app').classList.toggle('sb-hidden'); }
+      if (mod && e.altKey && e.key.toLowerCase() === 'n') { e.preventDefault(); $('newRootPage').click(); }
+    });
+    document.addEventListener('focusout', () => {
+      setTimeout(() => { if (this.pendingRemote && !(document.activeElement?.isContentEditable)) { this.pendingRemote = false; this.renderPage(); } }, 100);
+    });
+  }
+
+  /* ---------- routing ---------- */
+  route() {
+    const id = location.hash.replace(/^#\/?/, '');
+    const p = id && this.store.get(id);
+    if (p) { this.current = id; }
+    else {
+      const first = this.store.children(null)[0];
+      if (first) { location.replace('#/' + first.id); return; }
+      this.current = null;
+    }
+    if (p) this.store.ancestors(id).forEach((a) => this.expanded.add(a.id));
+    this.renderSidebar();
+    this.renderPage();
+    if (this.focusTitleNext) { this.focusTitleNext = false; this.focusTitle(); }
+    if (innerWidth < 760) $('app').classList.add('sb-hidden');
+  }
+  go(id, { focusTitle = false } = {}) {
+    this.focusTitleNext = focusTitle;
+    if (location.hash === '#/' + id) this.route();
+    else location.hash = '#/' + id;
+  }
+  focusTitle() {
+    const t = $('content').querySelector('.page-title, .db-title');
+    if (!t) return;
+    t.focus();
+    const r = document.createRange(); r.selectNodeContents(t); r.collapse(false);
+    getSelection().removeAllRanges(); getSelection().addRange(r);
+  }
+
+  /* ---------- sidebar ---------- */
+  renderSidebar() {
+    const tree = $('pageTree');
+    tree.innerHTML = '';
+    const roots = this.store.children(null);
+    if (!roots.length) tree.append(h('div', { class: 'tree-empty' }, 'No pages yet'));
+    roots.forEach((p) => tree.append(this.treeNode(p, 0)));
+    const favs = this.store.live().filter((p) => p.favorite && !this.store.isTrashed(p));
+    $('favSection').classList.toggle('hidden', !favs.length);
+    $('favList').innerHTML = '';
+    favs.forEach((p) => $('favList').append(this.treeNode(p, 0, true)));
+    localStorage.setItem('hive:expanded', JSON.stringify([...this.expanded]));
+  }
+  treeNode(p, depth, flat = false) {
+    const wrap = h('div');
+    const kids = p.kind === 'db' ? [] : this.store.children(p.id);
+    const open = !flat && p.kind !== 'db' && this.expanded.has(p.id);
+    const row = h('div', { class: 'tree-row' + (p.id === this.current ? ' active' : ''), style: `padding-left:${4 + depth * 14}px`, draggable: flat ? null : 'true' });
+    const tw = h('span', { class: 'tw' }, p.kind === 'db' ? '' : open ? '▼' : '▶');
+    tw.onclick = (e) => { e.stopPropagation(); if (p.kind === 'db') return; open ? this.expanded.delete(p.id) : this.expanded.add(p.id); this.renderSidebar(); };
+    row.append(tw, h('span', { class: 'ti' }, p.icon || (p.kind === 'db' ? '▦' : '📄')), h('span', { class: 'tt' }, p.title || (p.kind === 'db' ? 'Untitled database' : 'Untitled')));
+    const acts = h('span', { class: 'ta' },
+      h('button', { class: 'icon-btn small', title: 'More', onclick: (e) => { e.stopPropagation(); this.pageMenu(e.currentTarget, p.id); } }, '⋯'),
+      p.kind === 'db' ? null : h('button', { class: 'icon-btn small', title: 'Add a page inside', onclick: (e) => { e.stopPropagation(); this.addChild(p.id); } }, '＋'));
+    row.append(acts);
+    row.onclick = () => this.go(p.id);
+    if (!flat) {
+      row.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/page', p.id); e.stopPropagation(); });
+      row.addEventListener('dragover', (e) => { if ([...e.dataTransfer.types].includes('text/page') && p.kind !== 'db') { e.preventDefault(); row.classList.add('drop-in'); } });
+      row.addEventListener('dragleave', () => row.classList.remove('drop-in'));
+      row.addEventListener('drop', (e) => {
+        e.preventDefault(); row.classList.remove('drop-in');
+        const id = e.dataTransfer.getData('text/page');
+        this.movePage(id, p.id);
+      });
+    }
+    wrap.append(row);
+    if (open) {
+      if (!kids.length) wrap.append(h('div', { class: 'tree-empty', style: `padding-left:${30 + depth * 14}px` }, 'No pages inside'));
+      kids.forEach((k) => wrap.append(this.treeNode(k, depth + 1)));
+    }
+    return wrap;
+  }
+  addChild(parentId) {
+    const parent = this.store.get(parentId);
+    const p = this.store.create({ parentId });
+    parent.blocks.push({ id: uid(), type: 'page', pageId: p.id, html: '' });
+    this.store.touch(parentId, true);
+    this.expanded.add(parentId);
+    this.go(p.id, { focusTitle: true });
+  }
+  movePage(id, newParent) {
+    if (!id || id === newParent) return;
+    if (newParent && (this.store.ancestors(newParent).some((a) => a.id === id))) { toast("Can't move a page inside itself"); return; }
+    const p = this.store.get(id);
+    const old = p.parentId && this.store.get(p.parentId);
+    if (old && old.blocks) { old.blocks = old.blocks.filter((b) => !(b.type === 'page' && b.pageId === id)); this.store.touch(old.id, true); }
+    const np = newParent && this.store.get(newParent);
+    if (np && np.kind !== 'db') { np.blocks.push({ id: uid(), type: 'page', pageId: id, html: '' }); this.store.touch(np.id, true); this.expanded.add(newParent); }
+    const sibs = this.store.children(newParent || null);
+    this.store.update(id, { parentId: newParent || null, order: sibs.length ? Math.max(...sibs.map((s) => s.order ?? 0)) + 1 : 0 });
+    toast('Moved');
+    this.renderPage();
+  }
+
+  /* ---------- page view ---------- */
+  renderTopbar() {
+    const p = this.store.get(this.current);
+    const bc = $('breadcrumbs');
+    bc.innerHTML = '';
+    if (!p) return;
+    const chain = [...this.store.ancestors(p.id), p];
+    chain.forEach((a, i) => {
+      if (i) bc.append(h('span', { class: 'sep' }, '/'));
+      bc.append(h('a', { href: '#/' + a.id }, (a.icon ? a.icon + ' ' : '') + (a.title || 'Untitled')));
+    });
+    $('favBtn').textContent = p.favorite ? '★' : '☆';
+    $('favBtn').title = p.favorite ? 'Remove from favorites' : 'Add to favorites';
+    $('updatedAt').textContent = p.updatedAt ? 'Edited ' + timeAgo(p.updatedAt) + (p.updatedBy ? ' by ' + p.updatedBy.split('@')[0] : '') : '';
+  }
+  renderPage() {
+    const c = $('content');
+    const scroll = c.scrollTop;
+    c.innerHTML = '';
+    this.renderTopbar();
+    const p = this.store.get(this.current);
+    if (!p) { c.append(h('div', { class: 'page' }, h('p', { style: 'color:var(--muted)' }, 'Select or create a page.'))); return; }
+    if (this.store.isTrashed(p)) {
+      c.append(h('div', { style: 'background:var(--danger);color:#fff;padding:8px;text-align:center' }, 'This page is in the trash. ',
+        h('button', { class: 'btn', style: 'margin-left:8px', onclick: () => { this.store.restore(p.id); this.renderPage(); } }, 'Restore'),
+        h('button', { class: 'btn', style: 'margin-left:8px', onclick: () => confirmBox('Delete forever', 'This cannot be undone.', 'Delete', async () => { await this.store.destroy(p.id); location.hash = ''; }) }, 'Delete forever')));
+    }
+    if (p.cover) c.append(h('div', { class: 'cover', style: `margin:0;background:${p.cover.startsWith('linear') ? p.cover : `url("${esc(safeUrl(p.cover))}") center/cover`}` }));
+    const wide = p.kind === 'db' || p.fullWidth;
+    const page = h('div', { class: 'page' + (wide ? ' wide' : '') });
+    c.append(page);
+
+    const actions = h('div', { class: 'page-meta-actions' },
+      !p.icon ? h('button', { onclick: (e) => emojiPicker(e.currentTarget, (em) => { this.store.update(p.id, { icon: em }); this.renderPage(); }) }, '☺ Add icon') : null,
+      !p.cover ? h('button', { onclick: () => { this.store.update(p.id, { cover: COVERS[Math.floor(Math.random() * COVERS.length)] }); this.renderPage(); } }, '🖼 Add cover')
+        : h('button', { onclick: (e) => this.coverMenu(p, e.currentTarget) }, '🖼 Change cover'));
+    if (p.icon) page.append(h('div', { class: 'page-icon', onclick: (e) => emojiPicker(e.currentTarget, (em) => { this.store.update(p.id, { icon: em }); this.renderPage(); }) }, p.icon));
+    page.append(actions);
+
+    const title = h('div', { class: p.kind === 'db' ? 'db-title' : 'page-title', contenteditable: 'true', spellcheck: 'false' });
+    title.textContent = p.title;
+    title.addEventListener('input', () => { p.title = title.textContent; this.store.touch(p.id, true); this.onLocalEdit(p.id); clearTimeout(this.titleT); this.titleT = setTimeout(() => { this.renderSidebar(); this.renderTopbar(); }, 300); });
+    title.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || (e.key === 'ArrowDown')) {
+        e.preventDefault();
+        if (this.editor) {
+          const first = this.editor.blocks[0];
+          if (e.key === 'Enter' && first && (first.html || first.type !== 'p')) {
+            const nb = { id: uid(), type: 'p', html: '' };
+            this.editor.blocks.unshift(nb);
+            this.editor.save();
+            this.editor.render({ id: nb.id, offset: 0 });
+          } else if (first) this.editor.focus(first.id, 0);
+        }
+      }
+    });
+    title.addEventListener('paste', (e) => { e.preventDefault(); document.execCommand('insertText', false, e.clipboardData.getData('text/plain').replace(/\n/g, ' ')); });
+    page.append(title);
+    this.editor = null;
+    this.dbView = null;
+
+    if (p.kind === 'db') {
+      const holder = h('div');
+      page.append(holder);
+      this.dbView = new DatabaseView(holder, p, this);
+    } else {
+      if (this.store.isRow(p)) page.append(this.rowProps(p));
+      const holder = h('div');
+      page.append(holder);
+      this.editor = new Editor(holder, p, this);
+      const backlinks = this.store.live().filter((x) => x.id !== p.id && x.parentId !== p.id && (x.blocks || []).some((b) => b.type === 'page' && b.pageId === p.id));
+      if (backlinks.length) {
+        page.append(h('div', { style: 'margin-top:40px;border-top:1px solid var(--border);padding-top:10px;font-size:13px;color:var(--muted)' },
+          `${backlinks.length} backlink${backlinks.length > 1 ? 's' : ''}: `,
+          ...backlinks.map((b) => h('a', { href: '#/' + b.id, style: 'color:var(--text);margin-right:10px' }, (b.icon || '📄') + ' ' + (b.title || 'Untitled')))));
+      }
+    }
+    c.scrollTop = scroll;
+  }
+  rowProps(row) {
+    const db = this.store.get(row.parentId);
+    const view = new DatabaseView(h('div'), db, this);
+    const box = h('div', { class: 'row-props' });
+    db.db.props.filter((pr) => pr.type !== 'title').forEach((pr) => {
+      const holder = h('div', { class: 'pv' });
+      const draw = () => { holder.innerHTML = ''; holder.append(view.cell(row, pr, { onChange: () => { if (['select', 'multi', 'checkbox', 'date'].includes(pr.type)) draw(); } })); };
+      draw();
+      box.append(h('div', { class: 'row-prop' }, h('div', { class: 'pn' }, pr.name), holder));
+    });
+    return box;
+  }
+  coverMenu(p, anchor) {
+    const items = COVERS.map((g, i) => ({ label: 'Gradient ' + (i + 1), icon: h('span', { style: `display:block;width:20px;height:14px;border-radius:3px;background:${g}` }), action: () => { this.store.update(p.id, { cover: g }); this.renderPage(); } }));
+    items.push({ sep: true },
+      { label: 'Upload image', icon: '⬆', action: () => this.pickFile('image/*', false, async ([f]) => { this.store.update(p.id, { cover: await imageFileToSrc(f, 2000) }); this.renderPage(); }) },
+      { label: 'Image link', icon: '🔗', action: () => textPrompt(anchor, { placeholder: 'https://…', onSubmit: (u) => { if (safeUrl(u)) { this.store.update(p.id, { cover: u }); this.renderPage(); } } }) },
+      { label: 'Remove cover', icon: '✕', danger: true, action: () => { this.store.update(p.id, { cover: '' }); this.renderPage(); } });
+    menu.open(items, anchor);
+  }
+  pickFile(accept, multiple, cb, dir = false) {
+    const fi = $('fileInput');
+    fi.accept = accept; fi.multiple = multiple; fi.value = '';
+    if (dir) fi.setAttribute('webkitdirectory', ''); else fi.removeAttribute('webkitdirectory');
+    fi.onchange = () => fi.files.length && cb([...fi.files]);
+    fi.click();
+  }
+
+  /* ---------- page menu ---------- */
+  pageMenu(anchor, id = this.current) {
+    const p = this.store.get(id);
+    if (!p) return;
+    const items = [
+      { label: p.favorite ? 'Remove from favorites' : 'Add to favorites', icon: '★', action: () => { this.store.update(id, { favorite: !p.favorite }); this.renderTopbar(); } },
+      { label: 'Duplicate', icon: '⧉', action: () => { const c = this.duplicate(id, p.parentId); this.go(c.id); } },
+      { label: 'Move to…', icon: '↪', action: () => this.pagePicker(anchor, (target) => this.movePage(id, target), { exclude: id, allowRoot: true, onlyPages: true }) },
+      { label: 'Copy link', icon: '🔗', action: () => { navigator.clipboard?.writeText(location.href.split('#')[0] + '#/' + id); toast('Link copied'); } },
+      p.kind !== 'db' ? { label: p.fullWidth ? 'Normal width' : 'Full width', icon: '↔', action: () => { this.store.update(id, { fullWidth: !p.fullWidth }); this.renderPage(); } } : null,
+      { label: 'Export as Markdown', icon: '⬇', action: () => this.exportMd(id) },
+      { label: 'Print / save as PDF', icon: '🖨', action: () => { if (id !== this.current) this.go(id); setTimeout(() => print(), 300); } },
+      { sep: true },
+      { label: 'Move to trash', icon: '🗑', danger: true, action: () => { this.store.trash(id); toast('Moved to trash'); if (id === this.current || this.store.ancestors(this.current).some((a) => a.id === id)) { location.hash = p.parentId && !this.store.get(p.parentId)?.trashed ? '#/' + p.parentId : ''; } } },
+    ].filter(Boolean);
+    menu.open(items, anchor);
+  }
+  duplicate(id, parentId, top = true) {
+    const src = this.store.get(id);
+    const copy = JSON.parse(JSON.stringify(src));
+    delete copy.id; delete copy.order; delete copy.createdAt;
+    const kids = this.store.children(id);
+    const map = {};
+    const np = this.store.create({ ...copy, parentId, title: top ? (src.title || 'Untitled') + ' (copy)' : src.title, favorite: false });
+    kids.forEach((k) => { map[k.id] = this.duplicate(k.id, np.id, false).id; });
+    (np.blocks || []).forEach((b) => { b.id = uid(); if (b.type === 'page' && map[b.pageId]) b.pageId = map[b.pageId]; });
+    this.store.touch(np.id, true);
+    return np;
+  }
+  exportMd(id) {
+    const p = this.store.get(id);
+    let md = `# ${p.title || 'Untitled'}\n\n`;
+    if (p.kind === 'db') {
+      const props = p.db.props;
+      const rows = this.store.children(id);
+      md += '| ' + props.map((x) => x.name).join(' | ') + ' |\n|' + props.map(() => ' --- |').join('') + '\n';
+      rows.forEach((r) => { md += '| ' + props.map((x) => displayText(r, x).replace(/\|/g, '\\|')).join(' | ') + ' |\n'; });
+    } else md += blocksToMd(p.blocks || [], (pid) => this.store.get(pid)?.title || 'Untitled');
+    this.download((p.title || 'Untitled') + '.md', md, 'text/markdown');
+  }
+  download(name, text, type) {
+    const a = h('a', { href: URL.createObjectURL(new Blob([text], { type })), download: name.replace(/[\\/:*?"<>|]/g, '-') });
+    document.body.append(a); a.click(); a.remove();
+  }
+
+  /* ---------- pickers & search ---------- */
+  pagePicker(anchor, onPick, { exclude, allowRoot = false, onlyPages = false } = {}) {
+    const pages = this.store.live().filter((p) => p.id !== exclude && !this.store.isRow(p) && !(onlyPages && p.kind === 'db') && !(exclude && this.store.ancestors(p.id).some((a) => a.id === exclude)));
+    const items = pages.map((p) => ({ label: p.title || 'Untitled', icon: p.icon || (p.kind === 'db' ? '▦' : '📄'), sub: this.store.ancestors(p.id).map((a) => a.title || 'Untitled').join(' / '), action: () => onPick(p.id) }));
+    if (allowRoot) items.unshift({ label: 'Top level (no parent)', icon: '⌂', action: () => onPick(null) });
+    menu.open(items, anchor, { input: 'Search pages…', width: 320 });
+  }
+  openSearch() {
+    const input = h('input', { class: 'search-input', placeholder: 'Search pages and content…' });
+    const results = h('div', { class: 'search-results' });
+    let idx = 0, hits = [];
+    const run = () => {
+      const q = input.value.trim().toLowerCase();
+      const all = this.store.live().filter((p) => !this.store.isTrashed(p));
+      hits = [];
+      if (!q) hits = [...all].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 12).map((p) => ({ p, snip: 'Edited ' + timeAgo(p.updatedAt) }));
+      else for (const p of all) {
+        const t = (p.title || '').toLowerCase();
+        let score = t.includes(q) ? (t.startsWith(q) ? 3 : 2) : 0;
+        let snip = '';
+        const texts = (p.blocks || []).map((b) => textOf(b.html || '') + ' ' + textOf(b.body || ''));
+        if (this.store.isRow(p)) { const db = this.store.get(p.parentId); texts.push(...db.db.props.map((pr) => displayText(p, pr))); }
+        for (const tx of texts) {
+          const i = tx.toLowerCase().indexOf(q);
+          if (i >= 0) { score = score || 1; snip = esc(tx.slice(Math.max(0, i - 40), i)) + '<b>' + esc(tx.slice(i, i + q.length)) + '</b>' + esc(tx.slice(i + q.length, i + q.length + 80)); break; }
+        }
+        if (score) hits.push({ p, score, snip });
+      }
+      if (q) hits.sort((a, b) => b.score - a.score || b.p.updatedAt - a.p.updatedAt);
+      hits = hits.slice(0, 50);
+      idx = 0;
+      draw();
+    };
+    const draw = () => {
+      results.innerHTML = '';
+      if (!hits.length) results.append(h('div', { class: 'sr' }, 'No results'));
+      hits.forEach((x, i) => {
+        const path = this.store.ancestors(x.p.id).map((a) => a.title || 'Untitled').join(' / ');
+        const el = h('div', { class: 'sr' + (i === idx ? ' active' : ''), onclick: () => { closeModal(); this.go(x.p.id); } },
+          h('div', { class: 'sr-t' }, (x.p.icon || (x.p.kind === 'db' ? '▦' : '📄')) + ' ' + (x.p.title || 'Untitled'), path ? h('span', { style: 'color:var(--muted);font-weight:400;font-size:12px;margin-left:8px' }, path) : null),
+          h('div', { class: 'sr-s', html: x.snip }));
+        results.append(el);
+      });
+    };
+    input.addEventListener('input', run);
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown') { e.preventDefault(); idx = Math.min(hits.length - 1, idx + 1); draw(); results.children[idx]?.scrollIntoView({ block: 'nearest' }); }
+      if (e.key === 'ArrowUp') { e.preventDefault(); idx = Math.max(0, idx - 1); draw(); results.children[idx]?.scrollIntoView({ block: 'nearest' }); }
+      if (e.key === 'Enter' && hits[idx]) { closeModal(); this.go(hits[idx].p.id); }
+    });
+    modal('', h('div', { style: 'display:flex;flex-direction:column;max-height:70vh' }, input, results), { bare: true });
+    run();
+    input.focus();
+  }
+
+  /* ---------- trash ---------- */
+  openTrash() {
+    const body = h('div');
+    const draw = () => {
+      body.innerHTML = '';
+      const items = this.store.all().filter((p) => p.trashed).sort((a, b) => b.trashed - a.trashed);
+      if (!items.length) body.append(h('p', { style: 'color:var(--muted)' }, 'Trash is empty.'));
+      items.forEach((p) => body.append(h('div', { class: 'trash-row' },
+        h('span', {}, p.icon || '📄'), h('span', { class: 'tt' }, p.title || 'Untitled', h('span', { style: 'color:var(--muted);font-size:12px;margin-left:8px' }, timeAgo(p.trashed))),
+        h('button', { class: 'btn', onclick: () => { this.store.restore(p.id); draw(); this.renderPage(); } }, 'Restore'),
+        h('button', { class: 'btn danger', onclick: async () => { await this.store.destroy(p.id); draw(); } }, 'Delete forever'))));
+      if (items.length) body.append(h('div', { class: 'btn-row' }, h('button', { class: 'btn danger', onclick: () => confirmBox('Empty trash', `Permanently delete ${items.length} page(s)?`, 'Empty trash', async () => { for (const p of items) await this.store.destroy(p.id); this.openTrash(); }) }, 'Empty trash')));
+    };
+    draw();
+    modal('Trash', body);
+  }
+
+  /* ---------- import ---------- */
+  openImport() {
+    const status = h('p', { style: 'color:var(--muted)' });
+    const drop = h('div', { class: 'dropzone' }, 'Drop a Notion export (.zip), Markdown (.md) or CSV files here, or click to choose');
+    const handle = async (files) => {
+      status.textContent = 'Reading files…';
+      try {
+        const collected = await collectFiles(files);
+        const backup = collected.find((f) => f.json);
+        if (backup) {
+          const pages = backup.json.pages || backup.json;
+          if (!Array.isArray(pages)) throw new Error('Not a Hive backup file');
+          confirmBox('Restore backup', `Add ${pages.length} pages from this backup? Pages with the same id are replaced.`, 'Restore', async () => {
+            pages.forEach((p) => { this.store.pages.set(p.id, p); this.store.dirty.add(p.id); });
+            await this.store.flush(); this.renderSidebar(); this.route(); toast('Backup restored');
+          });
+          return;
+        }
+        const pages = buildPages(collected, { parentId: null });
+        if (!pages.length) { status.textContent = 'No Markdown or CSV pages found. In Notion choose Export → "Markdown & CSV".'; return; }
+        pages.forEach((p) => { this.store.pages.set(p.id, p); this.store.dirty.add(p.id); });
+        await this.store.flush();
+        closeModal();
+        toast(`Imported ${pages.length} pages`);
+        this.renderSidebar();
+        const top = pages.find((p) => !p.parentId);
+        if (top) this.go(top.id);
+      } catch (e) {
+        console.error(e);
+        status.textContent = 'Import failed: ' + e.message;
+      }
+    };
+    drop.onclick = () => this.pickFile('.zip,.md,.csv,.txt,.json,image/*', true, handle);
+    drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+    drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+    drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); handle([...e.dataTransfer.files]); });
+    modal('Import', h('div', {},
+      h('p', {}, 'From Notion: open Settings → Workspace → Export (or a page\'s ⋯ menu → Export), choose ', h('b', {}, 'Markdown & CSV'), ', include subpages, and drop the downloaded .zip here. Pages, sub-pages, databases (as tables and boards) and images come across.'),
+      drop, status,
+      h('div', { class: 'btn-row' }, h('button', { class: 'btn', onclick: () => this.pickFile('', true, handle, true) }, 'Choose an unzipped folder'))));
+  }
+
+  /* ---------- settings ---------- */
+  openSettings() {
+    const cfg = this.config();
+    const url = h('input', { type: 'text', placeholder: 'https://xxxx.supabase.co', value: cfg.url || '' });
+    const key = h('input', { type: 'text', placeholder: 'eyJhbGciOi… (anon public key)', value: cfg.key || '' });
+    const adapter = this.store.adapter;
+    const signedIn = adapter instanceof SupabaseAdapter && adapter.signedIn;
+    const newPass = h('input', { type: 'password', placeholder: 'New password' });
+    const body = h('div', {},
+      h('h3', { style: 'margin-top:0' }, 'Where your pages are stored'),
+      h('p', {}, cfg.mode === 'supabase' ? '✅ Team sync with Supabase' + (signedIn ? ` (signed in as ${adapter.user.email})` : '') : '💻 This browser only. Teammates can\'t see these pages yet.'),
+      cfg.fromFile ? h('p', { style: 'color:var(--muted);font-size:13px' }, 'Connection comes from config.js in the site, so teammates only need to sign in.') : null,
+      h('label', {}, 'Supabase project URL'), url,
+      h('label', {}, 'Supabase anon public key'), key,
+      h('div', { class: 'btn-row' },
+        h('button', { class: 'btn primary', onclick: () => {
+          if (!url.value.trim() || !key.value.trim()) { toast('Fill in both fields'); return; }
+          localStorage.setItem(CFG_KEY, JSON.stringify({ mode: 'supabase', url: url.value.trim(), key: key.value.trim() }));
+          location.reload();
+        } }, 'Connect Supabase'),
+        h('button', { class: 'btn', onclick: () => { localStorage.setItem(CFG_KEY, JSON.stringify({ mode: 'local' })); location.reload(); } }, 'Use this browser only'),
+        signedIn ? h('button', { class: 'btn', onclick: async () => { await adapter.signOut(); location.reload(); } }, 'Sign out') : null),
+      signedIn ? h('div', {}, h('label', {}, 'Change your password'), newPass,
+        h('div', { class: 'btn-row' }, h('button', { class: 'btn', onclick: async () => {
+          const { error } = await adapter.client.auth.updateUser({ password: newPass.value });
+          toast(error ? error.message : 'Password updated');
+        } }, 'Update password'))) : null,
+      h('h3', {}, 'Backup'),
+      h('p', {}, 'Download every page as one file, or move pages from this browser into Supabase by exporting here and importing after connecting.'),
+      h('div', { class: 'btn-row' },
+        h('button', { class: 'btn', onclick: () => this.download(`hive-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify({ app: 'hive', version: 1, pages: this.store.all() }), 'application/json') }, 'Download backup'),
+        h('button', { class: 'btn', onclick: () => { closeModal(); this.openImport(); } }, 'Restore / import')),
+      h('h3', {}, 'Appearance'),
+      h('div', { class: 'btn-row' },
+        ...['light', 'dark', 'system'].map((t) => h('button', { class: 'btn' + ((this.prefs.theme || 'system') === t ? ' primary' : ''), onclick: () => { this.prefs.theme = t === 'system' ? '' : t; this.savePrefs(); this.applyTheme(); closeModal(); this.renderPage(); } }, t[0].toUpperCase() + t.slice(1)))));
+    modal('Settings & sync', body);
+  }
+}
+
+const app = new App();
+window.hive = app;
+app.start();

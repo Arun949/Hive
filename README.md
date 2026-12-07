@@ -1,0 +1,98 @@
+# 🐝 Hive
+
+A team workspace for pages, notes, and databases. It runs as a static site (GitHub Pages), and it keeps the team's data in a free Supabase project so everyone sees the same pages.
+
+## What's in this version
+
+- **Pages inside pages**, with a sidebar tree. Drag pages in the sidebar to nest them. Pages have icons, covers, favorites, breadcrumbs, and backlinks.
+- **Block editor**: text, 3 heading sizes, bulleted, numbered and to-do lists, toggles, quotes, callouts, code, dividers, images (upload, paste or link), sub-pages and links to pages.
+  - Type `/` for the block menu. Markdown shortcuts: `#`, `##`, `###`, `-`, `1.`, `[]`, `>` (toggle), `"` (quote), ```` ``` ```` (code), `---` (divider).
+  - Bold, italic, underline, strikethrough, inline code, highlight and links from the selection toolbar or with shortcuts.
+  - Drag blocks by the ⋮⋮ handle, which also opens turn-into, color, duplicate, and delete.
+- **Databases** with Table, Board, Gallery, List and Calendar views. Property types: text, number, select, multi-select, date, checkbox, URL, person, created time, last edited time. Filter, sort, search, hide properties per view. Every row opens as a full page.
+- **Search** across titles, content and database values (Ctrl/⌘ K).
+- **Trash** with restore. **Duplicate**, **Move to**, **Export to Markdown**, **Print / PDF**.
+- **Import from Notion**: export a workspace or page as *Markdown & CSV* and drop the .zip into Import. Pages, sub-pages, databases and images come across.
+- **Backup** of the whole workspace to one JSON file, and restore.
+- **Team sync** through Supabase: sign-in, shared pages, live updates. Without Supabase it works in a single browser (IndexedDB).
+- Light and dark mode. Works on phones too.
+
+## Set up (about 15 minutes, once)
+
+### 1. Turn on GitHub Pages
+
+1. Push these files to the `main` branch of the repository.
+2. On GitHub: **Settings → Pages → Build and deployment → Source: Deploy from a branch**, branch **main**, folder **/ (root)**, then **Save**.
+3. After a minute the site is at `https://<your-user>.github.io/<repo>/` (for this repo: `https://arun949.github.io/Hive/`).
+
+At this point Hive works, but each person's pages stay in their own browser. Do step 2 to share.
+
+### 2. Create the shared database (Supabase, free)
+
+1. Sign up at [supabase.com](https://supabase.com) and create a **New project** (pick the EU / Paris or Frankfurt region). Keep the database password somewhere safe.
+2. Open **SQL Editor → New query**, paste everything from [`supabase/schema.sql`](supabase/schema.sql), and click **Run**.
+3. **Authentication → Sign In / Providers**: keep **Email** on and turn **off** "Allow new users to sign up". Only people you invite can get in.
+4. **Authentication → URL Configuration**: set **Site URL** to your GitHub Pages address from step 1.
+5. **Project Settings → API**: copy the **Project URL** and the **anon public** key.
+6. Edit [`config.js`](config.js) in this repo, paste both values, and commit:
+
+   ```js
+   window.HIVE_CONFIG = {
+     supabaseUrl: 'https://abcd1234.supabase.co',
+     supabaseAnonKey: 'eyJhbGciOi...',
+   };
+   ```
+
+   The anon key is meant to be public. Your data is protected by sign-in and the row-level security rules in `schema.sql`. Never put the `service_role` key here.
+
+### 3. Invite your team
+
+In Supabase go to **Authentication → Users → Invite user** and enter each teammate's email. They get a link, land in Hive signed in, and can set a password under **Settings & sync → Change your password**. Next time they sign in with email and password, or ask for a sign-in link.
+
+### Moving pages you already made in one browser
+
+Before connecting Supabase: **Settings & sync → Download backup**. After connecting and signing in: **Import** and drop that file.
+
+## Bringing your Notion pages over
+
+In Notion, open **Settings → Workspace → Export all workspace content** (or a page's **⋯ → Export**). Choose **Markdown & CSV**, include subpages, and export. In Hive, open **Import** and drop the .zip. Large exports can be imported in parts.
+
+## Good to know
+
+- Free Supabase projects pause after a week with no activity. Opening the dashboard and clicking **Restore** wakes them. Regular team use keeps it awake.
+- Images are stored inside pages (resized to at most 1600 px), so keep very large galleries to a minimum on the free tier (500 MB database).
+- If two people edit the **same page at the same moment**, the last save wins for that page. Edits to different pages never clash.
+
+## Roadmap
+
+Next candidates, roughly in order:
+
+1. Comments and @mentions on pages and blocks
+2. Page history (restore older versions)
+3. Per-page sharing and permissions (private pages, guests, read-only)
+4. Real-time co-editing of the same page (character-level merge)
+5. Templates (meeting notes, interview notes, weekly plan)
+6. Relations and rollups between databases, formulas
+7. File attachments in Supabase Storage instead of inside pages
+8. Synced blocks, inline databases inside pages, columns layout
+9. AI assistant on pages (summarize, draft, Q&A over the workspace)
+10. Audit log and workspace analytics
+
+## Project layout
+
+```
+index.html          app shell
+styles.css          all styles
+config.js           Supabase connection (fill in once)
+js/app.js           routing, sidebar, pages, search, trash, settings, import UI
+js/editor.js        block editor
+js/database.js      databases and their views
+js/importer.js      Notion export import
+js/store.js         data store, browser and Supabase storage
+js/util.js          Markdown, sanitizing, helpers
+js/ui.js            menus, dialogs, pickers
+supabase/schema.sql database table and access rules
+vendor/             bundled JSZip and supabase-js (no CDN needed)
+```
+
+No build step: edit a file, commit, and GitHub Pages serves the new version.

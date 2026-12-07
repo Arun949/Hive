@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Team Workspace</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🗂️</text></svg>" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app">
+    <aside id="sidebar">
+      <div class="sb-head">
+        <div class="ws-name" id="wsName" title="Rename workspace">Team Workspace</div>
+        <button class="icon-btn" id="collapseSidebar" title="Hide sidebar">«</button>
+      </div>
+      <button class="sb-item" id="openSearch"><span>🔍</span> Search <kbd>Ctrl K</kbd></button>
+      <button class="sb-item" id="openSettings"><span>⚙️</span> Settings &amp; sync</button>
+      <button class="sb-item" id="openImport"><span>📥</span> Import</button>
+      <div class="sb-section" id="favSection">
+        <div class="sb-label">Favorites</div>
+        <div id="favList"></div>
+      </div>
+      <div class="sb-section">
+        <div class="sb-label">Pages <button class="icon-btn small" id="newRootPage" title="New page">＋</button></div>
+        <div id="pageTree"></div>
+        <button class="sb-item muted" id="newPageBottom"><span>＋</span> New page</button>
+        <button class="sb-item muted" id="newDbBottom"><span>▦</span> New database</button>
+      </div>
+      <div class="sb-foot">
+        <button class="sb-item" id="openTrash"><span>🗑️</span> Trash</button>
+        <div class="sync-status" id="syncStatus">Saved in this browser</div>
+      </div>
+    </aside>
+
+    <main id="main">
+      <header id="topbar">
+        <button class="icon-btn" id="expandSidebar" title="Show sidebar">☰</button>
+        <nav id="breadcrumbs"></nav>
+        <div class="top-actions">
+          <span class="updated" id="updatedAt"></span>
+          <button class="icon-btn" id="favBtn" title="Add to favorites">☆</button>
+          <button class="icon-btn" id="themeBtn" title="Toggle dark mode">◐</button>
+          <button class="icon-btn" id="moreBtn" title="More">⋯</button>
+        </div>
+      </header>
+      <section id="content"></section>
+    </main>
+  </div>
+
+  <div id="overlay" class="hidden"></div>
+  <div id="menu" class="popup hidden"></div>
+  <div id="toast" class="hidden"></div>
+  <input type="file" id="fileInput" class="hidden" multiple />
+
+  <script src="config.js"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
