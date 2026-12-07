@@ -4,6 +4,7 @@ import { menu, modal, closeModal, modalOpen, toast, emojiPicker, textPrompt, con
 import { Editor, imageFileToSrc } from './editor.js';
 import { DatabaseView, displayText } from './database.js';
 import { collectFiles, buildPages } from './importer.js';
+import { meetingsDb, isMeeting, meetingCard, scheduleDialog, startInstant, openCall, upcoming } from './meetings.js';
 
 const $ = (id) => document.getElementById(id);
 const CFG_KEY = 'hive:config';
@@ -184,6 +185,9 @@ class App {
     $('openTrash').onclick = () => this.openTrash();
     $('openSettings').onclick = () => this.openSettings();
     $('openImport').onclick = () => this.openImport();
+    $('openMeetings').onclick = () => this.go(meetingsDb(this).id);
+    $('startMeeting').onclick = () => startInstant(this);
+    $('scheduleMeeting').onclick = () => scheduleDialog(this);
     $('themeBtn').onclick = () => { this.prefs.theme = document.documentElement.classList.contains('dark') ? 'light' : 'dark'; this.savePrefs(); this.applyTheme(); this.renderPage(); };
     $('favBtn').onclick = () => { const p = this.store.get(this.current); if (p) { this.store.update(p.id, { favorite: !p.favorite }); this.renderTopbar(); } };
     $('moreBtn').onclick = (e) => this.pageMenu(e.currentTarget);
@@ -201,7 +205,8 @@ class App {
 
   /* ---------- routing ---------- */
   route() {
-    const id = location.hash.replace(/^#\/?/, '');
+    const callMatch = location.hash.match(/^#\/call\/(.+)$/);
+    const id = callMatch ? callMatch[1] : location.hash.replace(/^#\/?/, '');
     const p = id && this.store.get(id);
     if (p) { this.current = id; }
     else {
@@ -213,10 +218,12 @@ class App {
     this.renderSidebar();
     this.renderPage();
     if (this.focusTitleNext) { this.focusTitleNext = false; this.focusTitle(); }
+    if (callMatch && p) openCall(this, id);
     if (innerWidth < 760) $('app').classList.add('sb-hidden');
   }
-  go(id, { focusTitle = false } = {}) {
+  go(id, { focusTitle = false, call = false } = {}) {
     this.focusTitleNext = focusTitle;
+    if (call) { location.hash = '#/call/' + id; return; }
     if (location.hash === '#/' + id) this.route();
     else location.hash = '#/' + id;
   }
@@ -240,6 +247,17 @@ class App {
     $('favList').innerHTML = '';
     favs.forEach((p) => $('favList').append(this.treeNode(p, 0, true)));
     localStorage.setItem('hive:expanded', JSON.stringify([...this.expanded]));
+    const up = upcoming(this);
+    $('upSection').classList.toggle('hidden', !up.length);
+    $('upList').innerHTML = '';
+    up.forEach(({ r, i }) => {
+      const today = i.start.toDateString() === new Date().toDateString();
+      const label = (today ? 'Today ' : i.start.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }) + ' ') + i.start.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const live = (r.meeting?.liveUntil || 0) > Date.now();
+      $('upList').append(h('div', { class: 'tree-row' + (r.id === this.current ? ' active' : ''), onclick: () => this.go(r.id) },
+        h('span', { class: 'ti' }, live ? '🔴' : '🎥'),
+        h('span', { class: 'tt' }, h('div', {}, r.title || 'Meeting'), h('div', { style: 'font-size:11px;color:var(--muted)' }, live ? 'In progress · join' : label))));
+    });
   }
   treeNode(p, depth, flat = false) {
     const wrap = h('div');
@@ -354,11 +372,19 @@ class App {
     this.editor = null;
     this.dbView = null;
 
+    if (p.meetings) {
+      page.append(h('div', { class: 'meet-card' },
+        h('div', { class: 'meet-big' }, 'Schedule meetings, meet by video inside Hive, and get the notes written for you.'),
+        h('div', { class: 'btn-row', style: 'margin-top:8px' },
+          h('button', { class: 'btn primary', onclick: () => scheduleDialog(this) }, '📅 Schedule a meeting'),
+          h('button', { class: 'btn', onclick: () => startInstant(this) }, '🎥 Start an instant meeting'))));
+    }
     if (p.kind === 'db') {
       const holder = h('div');
       page.append(holder);
       this.dbView = new DatabaseView(holder, p, this);
     } else {
+      if (isMeeting(this, p)) page.append(meetingCard(this, p));
       if (this.store.isRow(p)) page.append(this.rowProps(p));
       const holder = h('div');
       page.append(holder);

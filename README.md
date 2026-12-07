@@ -15,6 +15,7 @@ A team workspace for pages, notes, and databases. It runs as a static site (GitH
 - **Import from Notion**: export a workspace or page as *Markdown & CSV* and drop the .zip into Import. Pages, sub-pages, databases and images come across.
 - **Backup** of the whole workspace to one JSON file, and restore.
 - **Team sync** through Supabase: sign-in, shared pages, live updates. Without Supabase it works in a single browser (IndexedDB).
+- **Meetings**: schedule meetings (calendar, table and board views), add them to Google Calendar or Outlook/Apple (.ics), and meet by video inside Hive with camera, mic, screen share, a chat panel and automatic notes (live transcript, action items, chat log saved to the meeting page). Video calls are peer-to-peer and work best for up to about 6 people; automatic notes use the browser's speech recognition (Chrome or Edge).
 - Light and dark mode. Works on phones too.
 
 ## Set up (about 15 minutes, once)
