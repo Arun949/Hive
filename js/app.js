@@ -14,6 +14,26 @@ const COVERS = [
   'linear-gradient(135deg,#1e3a8a,#38bdf8)', 'linear-gradient(135deg,#14532d,#a3e635)', 'linear-gradient(135deg,#334155,#94a3b8)',
 ];
 
+
+// password input with a show/hide eye button
+function passwordField(placeholder, autocomplete) {
+  const input = h('input', { type: 'password', placeholder, autocomplete });
+  const eye = h('button', { type: 'button', class: 'pw-eye', title: 'Show password', 'aria-label': 'Show password' });
+  const EYE = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+  const EYE_OFF = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 19c-7 0-11-7-11-7a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 7 11 7a18.5 18.5 0 0 1-2.16 3.19M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+  eye.innerHTML = EYE;
+  eye.addEventListener('mousedown', (e) => e.preventDefault());
+  eye.addEventListener('click', () => {
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    eye.innerHTML = show ? EYE_OFF : EYE;
+    eye.title = show ? 'Hide password' : 'Show password';
+    eye.setAttribute('aria-label', eye.title);
+    input.focus();
+  });
+  return { input, wrap: h('div', { class: 'pw-wrap' }, input, eye) };
+}
+
 class App {
   store = new Store();
   current = null;
@@ -80,7 +100,7 @@ class App {
   signInScreen(adapter) {
     $('sidebar').classList.add('hidden');
     const email = h('input', { type: 'text', placeholder: 'you@company.com', autocomplete: 'email' });
-    const pass = h('input', { type: 'password', placeholder: 'Password', autocomplete: 'current-password' });
+    const { input: pass, wrap: passWrap } = passwordField('Password', 'current-password');
     const msg = h('p', { style: 'color:var(--muted);min-height:1.5em' });
     const go = async () => {
       msg.textContent = 'Signing in…';
@@ -93,7 +113,7 @@ class App {
       h('div', { style: 'font-size:48px' }, '🐝'),
       h('h1', {}, 'Sign in to ' + (this.prefs.wsName || 'Hive')),
       h('div', { class: 'modal-body', style: 'padding:0' },
-        h('label', {}, 'Email'), email, h('label', {}, 'Password'), pass),
+        h('label', {}, 'Email'), email, h('label', {}, 'Password'), passWrap),
       h('div', { class: 'btn-row' },
         h('button', { class: 'btn primary', onclick: go }, 'Sign in'),
         h('button', { class: 'btn', onclick: async () => {
@@ -546,7 +566,7 @@ class App {
     const key = h('input', { type: 'text', placeholder: 'eyJhbGciOi… (anon public key)', value: cfg.key || '' });
     const adapter = this.store.adapter;
     const signedIn = adapter instanceof SupabaseAdapter && adapter.signedIn;
-    const newPass = h('input', { type: 'password', placeholder: 'New password' });
+    const { input: newPass, wrap: newPassWrap } = passwordField('New password', 'new-password');
     const body = h('div', {},
       h('h3', { style: 'margin-top:0' }, 'Where your pages are stored'),
       h('p', {}, cfg.mode === 'supabase' ? '✅ Team sync with Supabase' + (signedIn ? ` (signed in as ${adapter.user.email})` : '') : '💻 This browser only. Teammates can\'t see these pages yet.'),
@@ -563,7 +583,7 @@ class App {
           cfg.fromFile ? null : h('button', { class: 'btn', onclick: () => { localStorage.setItem(CFG_KEY, JSON.stringify({ mode: 'local' })); location.reload(); } }, 'Use this browser only'))),
       h('div', { class: 'btn-row' },
         signedIn ? h('button', { class: 'btn', onclick: async () => { await adapter.signOut(); location.reload(); } }, 'Sign out') : null),
-      signedIn ? h('div', {}, h('label', {}, 'Change your password'), newPass,
+      signedIn ? h('div', {}, h('label', {}, 'Change your password'), newPassWrap,
         h('div', { class: 'btn-row' }, h('button', { class: 'btn', onclick: async () => {
           const { error } = await adapter.client.auth.updateUser({ password: newPass.value });
           toast(error ? error.message : 'Password updated');
