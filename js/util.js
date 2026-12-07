@@ -158,9 +158,12 @@ export function mdToBlocks(md, { resolveLink, resolveImage } = {}) {
       continue;
     }
     if (t.startsWith('|')) {
-      const buf = [];
-      while (i < lines.length && lines[i].trim().startsWith('|')) buf.push(lines[i++].trim());
-      B('code', esc(buf.join('\n')), { lang: 'table' });
+      const rows = [];
+      while (i < lines.length && lines[i].trim().startsWith('|')) {
+        const cells = lines[i++].trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map((c) => c.trim());
+        if (!cells.every((c) => /^:?-{3,}:?$/.test(c))) rows.push(cells.map(mdInline));
+      }
+      B('table', '', { rows, header: true });
       continue;
     }
     // page link on its own line: [Title](Title%20abc.md)
@@ -197,6 +200,7 @@ export function blocksToMd(blocks, getTitle = () => '') {
       case 'toggle': return `<details>\n<summary>${md}</summary>\n\n${htmlToMd(b.body || '')}\n</details>`;
       case 'image': return `![${textOf(b.caption || '')}](${b.src && b.src.startsWith('data:') ? 'embedded-image' : b.src})`;
       case 'page': return `[${getTitle(b.pageId)}](#${b.pageId})`;
+      case 'table': return (b.rows || []).map((r, i) => '| ' + r.map((c) => htmlToMd(c).replace(/\|/g, '\\|').replace(/\n/g, ' ')).join(' | ') + ' |' + (i === 0 ? '\n|' + r.map(() => ' --- |').join('') : '')).join('\n');
       default: return md;
     }
   }).join('\n\n');

@@ -16,6 +16,7 @@ export const TYPES = {
   code: { label: 'Code', icon: '</>', ph: 'Code', kw: 'snippet pre' },
   divider: { label: 'Divider', icon: '—', kw: 'line hr separator' },
   image: { label: 'Image', icon: '🖼', kw: 'picture photo upload' },
+  table: { label: 'Table', icon: '▦', kw: 'grid rows columns simple table' },
 };
 const TEXTUAL = new Set(['p', 'h1', 'h2', 'h3', 'bullet', 'number', 'todo', 'toggle', 'quote', 'callout', 'code']);
 const CONTINUES = new Set(['bullet', 'number', 'todo']);
@@ -160,6 +161,7 @@ export class Editor {
         break;
       case 'divider': el.append(h('hr')); break;
       case 'image': el.append(this.renderImage(b)); break;
+      case 'table': el.append(this.renderTable(b)); break;
       case 'page': {
         const p = this.store.get(b.pageId);
         el.append(h('a', { class: 'pagelink', href: '#/' + b.pageId },
@@ -170,6 +172,37 @@ export class Editor {
       default: el.append(bc());
     }
     return el;
+  }
+
+  renderTable(b) {
+    if (!b.rows || !b.rows.length) b.rows = [['', '', ''], ['', '', ''], ['', '', '']];
+    const table = h('table', { class: 'tblk' + (b.header !== false ? ' has-head' : '') });
+    b.rows.forEach((row, r) => {
+      const tr = h('tr');
+      row.forEach((cell, c) => {
+        const td = h(r === 0 && b.header !== false ? 'th' : 'td', { contenteditable: 'true', html: sanitize(cell || '') });
+        td.addEventListener('input', () => { b.rows[r][c] = td.innerHTML; this.save(); });
+        td.addEventListener('keydown', (e) => {
+          e.stopPropagation();
+          if (e.key === 'Tab') {
+            e.preventDefault();
+            const cells = [...table.querySelectorAll('th,td')];
+            const next = cells[cells.indexOf(td) + (e.shiftKey ? -1 : 1)];
+            if (next) setCaret(next, 'end');
+            else { b.rows.push(b.rows[0].map(() => '')); this.save(); this.render(); this.el(b.id).querySelectorAll('td')[b.rows[0].length * (b.rows.length - 2)]?.focus(); }
+          }
+        });
+        tr.append(td);
+      });
+      table.append(tr);
+    });
+    const tools = h('div', { class: 'tblk-tools' },
+      h('button', { onclick: () => { b.rows.push(b.rows[0].map(() => '')); this.save(); this.render(); } }, '+ Row'),
+      h('button', { onclick: () => { b.rows.forEach((r) => r.push('')); this.save(); this.render(); } }, '+ Column'),
+      h('button', { onclick: () => { if (b.rows.length > 1) { b.rows.pop(); this.save(); this.render(); } } }, '− Row'),
+      h('button', { onclick: () => { if (b.rows[0].length > 1) { b.rows.forEach((r) => r.pop()); this.save(); this.render(); } } }, '− Column'),
+      h('button', { onclick: () => { b.header = b.header === false; this.save(); this.render(); } }, b.header === false ? 'Header row: off' : 'Header row: on'));
+    return h('div', { style: 'flex:1;min-width:0' }, h('div', { class: 'tblk-wrap' }, table), tools);
   }
 
   renderImage(b) {
@@ -231,7 +264,10 @@ export class Editor {
     w.addEventListener('paste', (e) => this.onPaste(e));
     w.addEventListener('click', (e) => {
       const a = e.target.closest('a[href]');
-      if (a && a.closest('.bc') && (e.ctrlKey || e.metaKey || !a.closest('[contenteditable=true]:focus'))) { window.open(a.href, '_blank', 'noopener'); e.preventDefault(); }
+      if (!a || !(a.closest('.bc') || a.closest('.tblk'))) return;
+      const internal = (a.getAttribute('href') || '').startsWith('#');
+      if (internal) { e.preventDefault(); location.hash = a.getAttribute('href'); return; }
+      if (e.ctrlKey || e.metaKey || !a.closest('[contenteditable=true]:focus')) { window.open(a.href, '_blank', 'noopener'); e.preventDefault(); }
     });
     // drag to reorder
     let dragId = null;

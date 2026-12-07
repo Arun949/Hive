@@ -439,7 +439,7 @@ class App {
         const t = (p.title || '').toLowerCase();
         let score = t.includes(q) ? (t.startsWith(q) ? 3 : 2) : 0;
         let snip = '';
-        const texts = (p.blocks || []).map((b) => textOf(b.html || '') + ' ' + textOf(b.body || ''));
+        const texts = (p.blocks || []).map((b) => textOf(b.html || '') + ' ' + textOf(b.body || '') + ' ' + (b.rows || []).flat().map((c) => textOf(c)).join(' '));
         if (this.store.isRow(p)) { const db = this.store.get(p.parentId); texts.push(...db.db.props.map((pr) => displayText(p, pr))); }
         for (const tx of texts) {
           const i = tx.toLowerCase().indexOf(q);
