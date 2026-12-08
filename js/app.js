@@ -2,6 +2,7 @@ import { Store, LocalAdapter, SupabaseAdapter, uid } from './store.js';
 import { h, esc, textOf, blocksToMd, timeAgo, safeUrl } from './util.js';
 import { menu, modal, closeModal, modalOpen, toast, emojiPicker, textPrompt, confirmBox } from './ui.js';
 import { Editor, imageFileToSrc } from './editor.js';
+import { filesEnabled, moveImagesToStorage } from './files.js';
 import { DatabaseView, displayText } from './database.js';
 import { collectFiles, buildPages } from './importer.js';
 import { meetingsDb, isMeeting, meetingCard, scheduleDialog, startInstant, openCall, upcoming, reminderDialog, reminderCard, isReminder, ensureTypeProp, startReminderWatch } from './meetings.js';
@@ -682,6 +683,20 @@ class App {
           const { error } = await adapter.client.auth.updateUser({ password: newPass.value });
           toast(error ? error.message : 'Password updated');
         } }, 'Update password'))) : null,
+      h('h3', {}, 'Image storage'),
+      (() => {
+        const inPages = this.store.all().reduce((n, p) => n + (String(p.cover || '').startsWith('data:image/') ? 1 : 0) + (p.blocks || []).filter((b) => b.type === 'image' && String(b.src || '').startsWith('data:image/')).length, 0);
+        if (!filesEnabled()) return h('p', {}, 'Images are saved inside pages (uses database space). Add file storage in config.js to keep them separately.');
+        const status = h('p', {}, `✅ New images go to file storage. ${inPages ? inPages + ' older image' + (inPages > 1 ? 's are' : ' is') + ' still inside pages.' : 'No images left inside pages.'}`);
+        const btn = h('button', { class: 'btn', disabled: !inPages || !signedIn, onclick: async () => {
+          btn.disabled = true;
+          const r = await moveImagesToStorage(this.store, (d, t) => { btn.textContent = `Moving ${d} / ${t}…`; });
+          btn.textContent = 'Done';
+          status.textContent = r.failed ? `Moved ${r.total - r.failed} of ${r.total}. ${r.failed} failed, try again later.` : `✅ Moved ${r.total} image${r.total === 1 ? '' : 's'} and freed about ${(r.savedBytes / 1048576).toFixed(1)} MB of database space.`;
+          this.renderPage();
+        } }, 'Move older images to file storage');
+        return h('div', {}, status, inPages ? h('div', { class: 'btn-row' }, btn) : null);
+      })(),
       h('h3', {}, 'Backup'),
       h('p', {}, 'Download every page as one file, or move pages from this browser into Supabase by exporting here and importing after connecting.'),
       h('div', { class: 'btn-row' },

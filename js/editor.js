@@ -1,4 +1,5 @@
 import { uid } from './store.js';
+import { storeImage } from './files.js';
 import { h, esc, sanitize, textOf, safeUrl, mdToBlocks, colorNames, COLORS } from './util.js';
 import { menu, emojiPicker, textPrompt, toast } from './ui.js';
 
@@ -82,6 +83,9 @@ export const fileToDataUrl = (file) => new Promise((res, rej) => {
 });
 // downscale big images so pages stay small
 export async function imageFileToSrc(file, max = 1600) {
+  return storeImage(await shrinkImage(file, max));
+}
+async function shrinkImage(file, max) {
   const url = await fileToDataUrl(file);
   if (file.type === 'image/gif' || file.size < 300_000) return url;
   const img = await new Promise((res) => { const i = new Image(); i.onload = () => res(i); i.src = url; });
@@ -209,7 +213,7 @@ export class Editor {
     if (b.src) {
       const cap = h('div', { class: 'bc-cap', contenteditable: 'true', 'data-field': 'caption', html: sanitize(b.caption || '') });
       cap.addEventListener('input', () => { b.caption = cap.innerHTML; this.save(); });
-      return h('div', { style: 'flex:1' }, h('img', { src: safeUrl(b.src), alt: textOf(b.caption || '') }), cap);
+      return h('div', { style: 'flex:1' }, h('img', { src: safeUrl(b.src), loading: 'lazy', alt: textOf(b.caption || '') }), cap);
     }
     const file = h('input', { type: 'file', accept: 'image/*', class: 'hidden' });
     file.addEventListener('change', async () => {

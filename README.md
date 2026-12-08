@@ -97,3 +97,20 @@ vendor/             bundled JSZip and supabase-js (no CDN needed)
 ```
 
 No build step: edit a file, commit, and GitHub Pages serves the new version.
+
+## Image storage (Cloudflare R2, optional)
+
+By default images are saved inside pages, which uses Supabase database space (500 MB free).
+With file storage turned on, new images go to a Cloudflare R2 bucket (10 GB free, free downloads)
+and pages only keep a link. Images load lazily.
+
+1. Create a free Cloudflare account. Under **R2 Object Storage**, create a bucket named `hive-files`.
+2. Under **Workers & Pages**, create a Worker named `hive-files`, choose **Edit code**, paste `cloudflare/worker.js`, and deploy it.
+3. In the Worker's **Settings**:
+   - **Bindings**: add an R2 bucket binding with variable name `BUCKET` and bucket `hive-files`.
+   - **Variables**: add `SUPABASE_URL` and `SUPABASE_KEY` (same values as `config.js`), plus `ALLOWED_ORIGINS` = `https://arunkumaraluru.dev`.
+4. Add `filesUrl: 'https://hive-files.<your-subdomain>.workers.dev'` to `config.js`.
+5. In Hive, open **Settings → Image storage → Move older images to file storage**.
+
+Only signed-in team members can upload, because the Worker checks the Supabase session. Image links are random and unguessable, but anyone who has a link can open it.
+(You can also deploy with `npx wrangler deploy` from `cloudflare/`.)

@@ -1,0 +1,14 @@
+# Optional: deploy with `npx wrangler deploy` from this folder.
+# (Or paste worker.js into the Cloudflare dashboard; see README "Image storage".)
+name = "hive-files"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "hive-files"
+
+[vars]
+SUPABASE_URL = "https://tdspigpkonterjwxiwum.supabase.co"
+SUPABASE_KEY = "sb_publishable_JnVn0GsETQmDLEXnk8SNxA_J-7ZXtAo"
+ALLOWED_ORIGINS = "https://arunkumaraluru.dev"
