@@ -26,8 +26,12 @@ async function open(tag) {
   return p;
 }
 async function signIn(p) {
-  await p.waitForSelector('input[autocomplete=email], #tabMeetings', { timeout: 20000 });
-  if (!(await p.$('input[autocomplete=email]'))) return; // local mode / already signed in
+  // Wait until either the sign-in form or the signed-in sidebar is visible.
+  await p.waitForFunction(() => {
+    const vis = (el) => el && el.offsetParent !== null;
+    return vis(document.querySelector('input[autocomplete=email]')) || vis(document.querySelector('#tabMeetings'));
+  }, null, { timeout: 20000 });
+  if (!(await p.isVisible('input[autocomplete=email]'))) return; // local mode / already signed in
   await p.fill('input[autocomplete=email]', EMAIL);
   await p.fill('input[type=password]', PASS);
   await p.click('button:has-text("Sign in")');
