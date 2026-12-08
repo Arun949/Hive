@@ -342,3 +342,27 @@ html.dark .cal .cal-item.rem { background: #3b2412; color: #fdba74; box-shadow: 
 .rem-card .meet-when { font-weight: 600; }
 .cal .cal-d { cursor: pointer; }
 .cal .cal-d:hover { background: var(--bg-soft, rgba(0,0,0,.03)); }
+
+/* Brand + images */
+.ws-logo { width: 22px; height: 22px; margin-right: 8px; flex: none; }
+.signin-wrap { display: flex; min-height: 100vh; align-items: stretch; }
+.signin-form { flex: 1 1 420px; max-width: 460px; margin: auto !important; padding: 40px 32px !important; }
+.signin-logo { width: 56px; height: 56px; }
+.signin-art { flex: 1 1 520px; background: linear-gradient(160deg, #fffbeb, #fef3c7); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 40px; gap: 22px; }
+.signin-art img { width: min(520px, 90%); height: auto; }
+.signin-tag { max-width: 440px; text-align: center; color: #78350f; display: flex; flex-direction: column; gap: 6px; }
+.signin-tag b { font-size: 20px; color: #451a03; }
+:root.dark .signin-art { background: linear-gradient(160deg, #1c1917, #292524); }
+:root.dark .signin-tag, :root.dark .signin-tag b { color: #fde68a; }
+@media (max-width: 860px) { .signin-art { display: none; } }
+.cover-gallery { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+.cover-gallery.grads { grid-template-columns: repeat(6, 1fr); }
+.cg-item { border: 2px solid transparent; border-radius: 10px; padding: 0; background: none; cursor: pointer; overflow: hidden; text-align: left; position: relative; }
+.cg-item.on, .cg-item:hover { border-color: var(--accent, #0d9488); }
+.cg-item img { display: block; width: 100%; height: 64px; object-fit: cover; }
+.cg-item span { position: absolute; left: 6px; bottom: 5px; font-size: 11px; background: rgba(0,0,0,.55); color: #fff; padding: 1px 6px; border-radius: 4px; }
+.cg-grad { height: 34px; }
+.cg-label { font-size: 12px; color: var(--muted); margin: 14px 0 6px; }
+.mh-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
+.mh-empty-art { width: 170px; height: auto; opacity: .95; }
+.sb-head .ws-name { flex: 1; text-align: left; }

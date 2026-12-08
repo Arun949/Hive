@@ -11,6 +11,11 @@ const $ = (id) => document.getElementById(id);
 const CFG_KEY = 'hive:config';
 const PREF_KEY = 'hive:prefs';
 
+// Built-in cover images (original SVG art in /assets/covers)
+const COVER_IMAGES = [
+  ['aurora', 'Aurora'], ['honeycomb', 'Honeycomb'], ['waves', 'Ocean waves'], ['mountains', 'Sunset mountains'], ['blueprint', 'Blueprint'],
+  ['sunrise', 'Sunrise'], ['forest', 'Green hills'], ['dots', 'Violet dots'], ['night', 'Night sky'], ['paper', 'Soft shapes'],
+].map(([k, name]) => ({ src: `assets/covers/${k}.svg`, name }));
 const COVERS = [
   'linear-gradient(135deg,#0f766e,#5eead4)', 'linear-gradient(135deg,#7c3aed,#f472b6)', 'linear-gradient(135deg,#f59e0b,#ef4444)',
   'linear-gradient(135deg,#1e3a8a,#38bdf8)', 'linear-gradient(135deg,#14532d,#a3e635)', 'linear-gradient(135deg,#334155,#94a3b8)',
@@ -113,8 +118,8 @@ class App {
     };
     pass.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
     $('content').innerHTML = '';
-    $('content').append(h('div', { class: 'page', style: 'max-width:420px' },
-      h('div', { style: 'font-size:48px' }, '🐝'),
+    $('content').append(h('div', { class: 'signin-wrap' }, h('div', { class: 'page signin-form' },
+      h('img', { src: 'assets/logo.svg', class: 'signin-logo', alt: 'Hive' }),
       h('h1', {}, 'Sign in to ' + (this.prefs.wsName || 'Hive')),
       h('div', { class: 'modal-body', style: 'padding:0' },
         h('label', {}, 'Email'), email, h('label', {}, 'Password'), passWrap),
@@ -127,12 +132,14 @@ class App {
         } }, 'Email me a sign-in link')),
       msg,
       h('p', { style: 'font-size:13px;color:var(--muted)' }, 'No account? Ask your workspace admin to invite you.'),
-      (this.config().fromFile ? null : h('button', { class: 'btn', style: 'font-size:13px', onclick: () => this.openSettings() }, 'Connection settings'))));
+      (this.config().fromFile ? null : h('button', { class: 'btn', style: 'font-size:13px', onclick: () => this.openSettings() }, 'Connection settings'))),
+      h('div', { class: 'signin-art' }, h('img', { src: 'assets/signin.svg', alt: '' }),
+        h('div', { class: 'signin-tag' }, h('b', {}, 'Pages, meetings and plans in one place.'), h('span', {}, 'Write docs, run video calls with automatic notes, and keep your team calendar together.')))));
     email.focus();
   }
 
   seed() {
-    const welcome = this.store.create({ title: 'Welcome to Hive', icon: '🐝' });
+    const welcome = this.store.create({ title: 'Welcome to Hive', icon: '🐝', cover: 'assets/covers/honeycomb.svg' });
     const tasks = this.store.create({ title: 'Team tasks', icon: '✅', kind: 'db', parentId: welcome.id });
     welcome.blocks = [
       { id: uid(), type: 'p', html: 'This is your team workspace. Everything here is a <b>page</b>, and pages can hold other pages.' },
@@ -366,14 +373,15 @@ class App {
         h('button', { class: 'btn', style: 'margin-left:8px', onclick: () => { this.store.restore(p.id); this.renderPage(); } }, 'Restore'),
         h('button', { class: 'btn', style: 'margin-left:8px', onclick: () => confirmBox('Delete forever', 'This cannot be undone.', 'Delete', async () => { await this.store.destroy(p.id); location.hash = ''; }) }, 'Delete forever')));
     }
-    if (p.cover) c.append(h('div', { class: 'cover', style: `margin:0;background:${p.cover.startsWith('linear') ? p.cover : `url("${esc(safeUrl(p.cover))}") center/cover`}` }));
+    const cover = p.cover || (p.meetings ? 'assets/covers/aurora.svg' : '');
+    if (cover) c.append(h('div', { class: 'cover', style: `margin:0;background:${cover.startsWith('linear') ? cover : `url("${esc(safeUrl(cover))}") center/cover`}` }));
     const wide = p.kind === 'db' || p.fullWidth;
     const page = h('div', { class: 'page' + (wide ? ' wide' : '') });
     c.append(page);
 
     const actions = h('div', { class: 'page-meta-actions' },
       !p.icon ? h('button', { onclick: (e) => emojiPicker(e.currentTarget, (em) => { this.store.update(p.id, { icon: em }); this.renderPage(); }) }, '☺ Add icon') : null,
-      !p.cover ? h('button', { onclick: () => { this.store.update(p.id, { cover: COVERS[Math.floor(Math.random() * COVERS.length)] }); this.renderPage(); } }, '🖼 Add cover')
+      !p.cover ? h('button', { onclick: () => { this.store.update(p.id, { cover: COVER_IMAGES[Math.floor(Math.random() * COVER_IMAGES.length)].src }); this.renderPage(); } }, '🖼 Add cover')
         : h('button', { onclick: (e) => this.coverMenu(p, e.currentTarget) }, '🖼 Change cover'));
     if (p.icon) page.append(h('div', { class: 'page-icon', onclick: (e) => emojiPicker(e.currentTarget, (em) => { this.store.update(p.id, { icon: em }); this.renderPage(); }) }, p.icon));
     page.append(actions);
@@ -435,7 +443,7 @@ class App {
   meetingsHome() {
     const up = upcoming(this, 5);
     const list = h('div', { class: 'mh-list' });
-    if (!up.length) list.append(h('div', { class: 'mh-empty' }, 'No upcoming meetings or reminders. Schedule one and it shows up here.'));
+    if (!up.length) list.append(h('div', { class: 'mh-empty' }, h('img', { src: 'assets/empty-meetings.svg', alt: '', class: 'mh-empty-art' }), h('div', {}, 'No upcoming meetings or reminders. Schedule one and it shows up here.')));
     up.forEach(({ r, i }) => {
       const live = (r.meeting?.liveUntil || 0) > Date.now();
       const today = i.start.toDateString() === new Date().toDateString();
@@ -480,12 +488,16 @@ class App {
     return box;
   }
   coverMenu(p, anchor) {
-    const items = COVERS.map((g, i) => ({ label: 'Gradient ' + (i + 1), icon: h('span', { style: `display:block;width:20px;height:14px;border-radius:3px;background:${g}` }), action: () => { this.store.update(p.id, { cover: g }); this.renderPage(); } }));
-    items.push({ sep: true },
-      { label: 'Upload image', icon: '⬆', action: () => this.pickFile('image/*', false, async ([f]) => { this.store.update(p.id, { cover: await imageFileToSrc(f, 2000) }); this.renderPage(); }) },
-      { label: 'Image link', icon: '🔗', action: () => textPrompt(anchor, { placeholder: 'https://…', onSubmit: (u) => { if (safeUrl(u)) { this.store.update(p.id, { cover: u }); this.renderPage(); } } }) },
-      { label: 'Remove cover', icon: '✕', danger: true, action: () => { this.store.update(p.id, { cover: '' }); this.renderPage(); } });
-    menu.open(items, anchor);
+    const pick = (cover) => { this.store.update(p.id, { cover }); this.renderPage(); };
+    const gallery = h('div', { class: 'cover-gallery' }, ...COVER_IMAGES.map((c) => h('button', { class: 'cg-item' + (p.cover === c.src ? ' on' : ''), title: c.name, onclick: () => { closeModal(); pick(c.src); } },
+      h('img', { src: c.src, alt: c.name, loading: 'lazy' }), h('span', {}, c.name))));
+    const grads = h('div', { class: 'cover-gallery grads' }, ...COVERS.map((g, i) => h('button', { class: 'cg-item' + (p.cover === g ? ' on' : ''), title: 'Gradient ' + (i + 1), onclick: () => { closeModal(); pick(g); } },
+      h('div', { class: 'cg-grad', style: `background:${g}` }))));
+    modal('Choose a cover', h('div', {}, gallery, h('div', { class: 'cg-label' }, 'Colors'), grads,
+      h('div', { class: 'btn-row' },
+        h('button', { class: 'btn', onclick: () => { closeModal(); this.pickFile('image/*', false, async ([f]) => pick(await imageFileToSrc(f, 2000))); } }, '⬆ Upload image'),
+        h('button', { class: 'btn', onclick: () => { const u = prompt('Image link (https://…)'); if (u && safeUrl(u)) { closeModal(); pick(u); } } }, '🔗 Image link'),
+        p.cover ? h('button', { class: 'btn', onclick: () => { closeModal(); pick(''); } }, 'Remove cover') : null)));
   }
   pickFile(accept, multiple, cb, dir = false) {
     const fi = $('fileInput');

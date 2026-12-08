@@ -46,7 +46,7 @@ export const textOf = (html = '') => {
   t.innerHTML = html.replace(/<br\s*\/?>/gi, '\n');
   return t.content.textContent;
 };
-export const safeUrl = (u = '') => (/^(https?:|data:image\/)/i.test(u.trim()) ? u.trim() : '');
+export const safeUrl = (u = '') => (/^(https?:|data:image\/|assets\/[\w\/-]+\.(svg|png|jpg|webp)$)/i.test(u.trim()) ? u.trim() : '');
 
 /* ---- Markdown inline ---- */
 export function mdInline(s) {
