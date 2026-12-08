@@ -1,9 +1,9 @@
 name: Live site test
 on:
   workflow_dispatch:
-  workflow_run:
-    workflows: ["pages build and deployment"]
-    types: [completed]
+  push:
+    branches: [main]
+    paths-ignore: ["tests/**", ".github/**", "README.md"]
   schedule:
     - cron: "0 6 * * *"
 concurrency: { group: live-test, cancel-in-progress: false }
@@ -19,8 +19,8 @@ jobs:
       - run: npm install --no-audit --no-fund
       - run: npx playwright install --with-deps chromium
       - name: Wait for the new version to be live
-        if: github.event_name == 'workflow_run'
-        run: sleep 45
+        if: github.event_name == 'push'
+        run: sleep 120
       - name: Run live test
         env:
           HIVE_URL: https://arunkumaraluru.dev/Hive/
