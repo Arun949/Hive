@@ -16,6 +16,25 @@ const COVER_IMAGES = [
   ['aurora', 'Aurora'], ['honeycomb', 'Honeycomb'], ['waves', 'Ocean waves'], ['mountains', 'Sunset mountains'], ['blueprint', 'Blueprint'],
   ['sunrise', 'Sunrise'], ['forest', 'Green hills'], ['dots', 'Violet dots'], ['night', 'Night sky'], ['paper', 'Soft shapes'],
 ].map(([k, name]) => ({ src: `assets/covers/${k}.svg`, name }));
+// Pages without a chosen cover get one automatically (picked from the title, else from the page id).
+// cover: 'none' means the person removed it on purpose.
+const COVER_HINTS = [
+  [/meet|call|sync|standup/i, 'aurora'], [/strategy|plan|vision|roadmap|blueprint|master/i, 'mountains'],
+  [/operat|process|system|ops|architecture|tech/i, 'blueprint'], [/customer|crm|interview|insight|user/i, 'sunrise'],
+  [/idea|backlog|brainstorm|product/i, 'dots'], [/competit|market|audit|marketing/i, 'night'],
+  [/finance|money|budget|pricing|sales/i, 'forest'], [/team|hiring|people|founder/i, 'honeycomb'],
+  [/note|journal|doc|wiki/i, 'paper'], [/energy|solar|battery|water|ocean/i, 'waves'],
+];
+export function autoCover(p) {
+  if (p.cover === 'none') return '';
+  if (p.cover) return p.cover;
+  if (p.meetings) return 'assets/covers/aurora.svg';
+  const t = p.title || '';
+  const hit = COVER_HINTS.find(([re]) => re.test(t));
+  if (hit) return `assets/covers/${hit[1]}.svg`;
+  let n = 0; for (const ch of String(p.id)) n = (n * 31 + ch.charCodeAt(0)) >>> 0;
+  return COVER_IMAGES[n % COVER_IMAGES.length].src;
+}
 const COVERS = [
   'linear-gradient(135deg,#0f766e,#5eead4)', 'linear-gradient(135deg,#7c3aed,#f472b6)', 'linear-gradient(135deg,#f59e0b,#ef4444)',
   'linear-gradient(135deg,#1e3a8a,#38bdf8)', 'linear-gradient(135deg,#14532d,#a3e635)', 'linear-gradient(135deg,#334155,#94a3b8)',
@@ -373,7 +392,7 @@ class App {
         h('button', { class: 'btn', style: 'margin-left:8px', onclick: () => { this.store.restore(p.id); this.renderPage(); } }, 'Restore'),
         h('button', { class: 'btn', style: 'margin-left:8px', onclick: () => confirmBox('Delete forever', 'This cannot be undone.', 'Delete', async () => { await this.store.destroy(p.id); location.hash = ''; }) }, 'Delete forever')));
     }
-    const cover = p.cover || (p.meetings ? 'assets/covers/aurora.svg' : '');
+    const cover = this.store.isRow(p) && !p.cover ? '' : autoCover(p);
     if (cover) c.append(h('div', { class: 'cover', style: `margin:0;background:${cover.startsWith('linear') ? cover : `url("${esc(safeUrl(cover))}") center/cover`}` }));
     const wide = p.kind === 'db' || p.fullWidth;
     const page = h('div', { class: 'page' + (wide ? ' wide' : '') });
@@ -381,7 +400,7 @@ class App {
 
     const actions = h('div', { class: 'page-meta-actions' },
       !p.icon ? h('button', { onclick: (e) => emojiPicker(e.currentTarget, (em) => { this.store.update(p.id, { icon: em }); this.renderPage(); }) }, '☺ Add icon') : null,
-      !p.cover ? h('button', { onclick: () => { this.store.update(p.id, { cover: COVER_IMAGES[Math.floor(Math.random() * COVER_IMAGES.length)].src }); this.renderPage(); } }, '🖼 Add cover')
+      !cover ? h('button', { onclick: () => { this.store.update(p.id, { cover: COVER_IMAGES[Math.floor(Math.random() * COVER_IMAGES.length)].src }); this.renderPage(); } }, '🖼 Add cover')
         : h('button', { onclick: (e) => this.coverMenu(p, e.currentTarget) }, '🖼 Change cover'));
     if (p.icon) page.append(h('div', { class: 'page-icon', onclick: (e) => emojiPicker(e.currentTarget, (em) => { this.store.update(p.id, { icon: em }); this.renderPage(); }) }, p.icon));
     page.append(actions);
@@ -489,7 +508,8 @@ class App {
   }
   coverMenu(p, anchor) {
     const pick = (cover) => { this.store.update(p.id, { cover }); this.renderPage(); };
-    const gallery = h('div', { class: 'cover-gallery' }, ...COVER_IMAGES.map((c) => h('button', { class: 'cg-item' + (p.cover === c.src ? ' on' : ''), title: c.name, onclick: () => { closeModal(); pick(c.src); } },
+    const cur = autoCover(p);
+    const gallery = h('div', { class: 'cover-gallery' }, ...COVER_IMAGES.map((c) => h('button', { class: 'cg-item' + (cur === c.src ? ' on' : ''), title: c.name, onclick: () => { closeModal(); pick(c.src); } },
       h('img', { src: c.src, alt: c.name, loading: 'lazy' }), h('span', {}, c.name))));
     const grads = h('div', { class: 'cover-gallery grads' }, ...COVERS.map((g, i) => h('button', { class: 'cg-item' + (p.cover === g ? ' on' : ''), title: 'Gradient ' + (i + 1), onclick: () => { closeModal(); pick(g); } },
       h('div', { class: 'cg-grad', style: `background:${g}` }))));
@@ -497,7 +517,7 @@ class App {
       h('div', { class: 'btn-row' },
         h('button', { class: 'btn', onclick: () => { closeModal(); this.pickFile('image/*', false, async ([f]) => pick(await imageFileToSrc(f, 2000))); } }, '⬆ Upload image'),
         h('button', { class: 'btn', onclick: () => { const u = prompt('Image link (https://…)'); if (u && safeUrl(u)) { closeModal(); pick(u); } } }, '🔗 Image link'),
-        p.cover ? h('button', { class: 'btn', onclick: () => { closeModal(); pick(''); } }, 'Remove cover') : null)));
+        h('button', { class: 'btn', onclick: () => { closeModal(); pick(this.store.isRow(p) ? '' : 'none'); } }, 'Remove cover'))));
   }
   pickFile(accept, multiple, cb, dir = false) {
     const fi = $('fileInput');
