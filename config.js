@@ -3,4 +3,6 @@
 window.HIVE_CONFIG = {
   supabaseUrl: 'https://tdspigpkonterjwxiwum.supabase.co',
   supabaseAnonKey: 'sb_publishable_JnVn0GsETQmDLEXnk8SNxA_J-7ZXtAo',
+  // Image storage (Cloudflare Worker + R2, see cloudflare/worker.js)
+  filesUrl: 'https://hive-files.aluruarunkumar19.workers.dev',
 };

@@ -62,6 +62,27 @@ try {
     if (!process.env.HIVE_LOCAL) ok('synced with team', /team|synced/i.test(await A.textContent('#syncStatus')), await A.textContent('#syncStatus'));
     await A.screenshot({ path: `${OUT}/2-signed-in.png` });
 
+    // 2b. Image storage (Cloudflare Worker + R2)
+    const files = await A.evaluate(async () => {
+      const base = window.HIVE_CONFIG.filesUrl;
+      if (!base) return { skipped: true };
+      const out = {};
+      try { out.root = (await (await fetch(base + '/')).text()).slice(0, 60); } catch (e) { out.root = 'ERR ' + e.message; }
+      try {
+        const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
+        const { uploadBlob } = await import('./js/files.js');
+        out.url = await uploadBlob(new Blob([png], { type: 'image/png' }));
+        const r = await fetch(out.url); out.get = r.status + ' ' + r.headers.get('content-type');
+      } catch (e) { out.err = e.message; }
+      try { const r = await fetch(base + '/upload', { method: 'POST', headers: { 'Content-Type': 'image/png' }, body: 'x' }); out.anon = r.status; } catch (e) { out.anon = 'ERR ' + e.message; }
+      return out;
+    });
+    if (!files.skipped) {
+      ok('file storage Worker is running', /running/.test(files.root || ''), files.root);
+      ok('signed-in image upload works', !!files.url && /^200 image\/png/.test(files.get || ''), files.err || files.get || '');
+      ok('upload without sign-in is refused', files.anon === 401, String(files.anon));
+    }
+
     // 3. Start a meeting
     await A.click('#tabMeetings'); await A.click('#startMeeting');
     await A.waitForSelector('.call', { timeout: 15000 });
