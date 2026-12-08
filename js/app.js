@@ -71,6 +71,7 @@ class App {
     $('wsName').textContent = this.prefs.wsName || 'Hive';
     document.title = this.prefs.wsName || 'Hive';
     this.store.on((ev) => this.onStoreEvent(ev));
+    if (this.store.status) this.onStoreEvent({ status: this.store.status });
     window.addEventListener('hashchange', () => this.route());
     window.addEventListener('beforeunload', (e) => { if (this.store.dirty.size) { this.store.flush(); e.preventDefault(); } });
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.store.flush(); });
