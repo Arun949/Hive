@@ -133,7 +133,7 @@ try {
     await A.waitForTimeout(2000);
     console.log('Cleaned up test meeting ' + meetingId);
   }
-  const ignorable = /favicon|Failed to load resource: the server responded with a status of 404/i;
+  const ignorable = /favicon|Failed to load resource: the server responded with a status of (404|401)/i; // 401 = our own "upload without sign-in" check
   const real = errors.filter((e) => !ignorable.test(e));
   ok('no JavaScript errors', real.length === 0, real.slice(0, 5).join(' | '));
   await browser.close();
