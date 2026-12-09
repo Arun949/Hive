@@ -860,6 +860,19 @@ class App {
   }
 }
 
+// Installable app + offline support
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+let installPrompt = null;
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; document.getElementById('installApp')?.classList.remove('hidden'); });
+addEventListener('appinstalled', () => { document.getElementById('installApp')?.classList.add('hidden'); toast('Hive is installed. Open it from your apps or home screen.'); });
+window.hiveInstall = async () => {
+  if (installPrompt) { installPrompt.prompt(); installPrompt = null; return; }
+  const ios = /iphone|ipad/i.test(navigator.userAgent);
+  modal('Install Hive as an app', h('div', {},
+    h('p', {}, ios ? 'On iPhone or iPad: tap the Share button in Safari, then "Add to Home Screen".' : 'In Chrome or Edge: open the browser menu (⋮) and choose "Install Hive" or "Save and share → Install page as app".'),
+    h('p', { class: 'muted' }, 'On Android: browser menu (⋮) → "Add to Home screen". Brave: menu → "Install Hive".')));
+};
+
 const app = new App();
 window.hive = app;
 app.start();
