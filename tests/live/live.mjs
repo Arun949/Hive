@@ -83,6 +83,13 @@ try {
       ok('upload without sign-in is refused', files.anon === 401, String(files.anon));
     }
 
+    // 2c. AI assistant panel (does not call Claude, to avoid spending on every run)
+    await A.click('#aiBtn');
+    await A.waitForFunction(() => document.querySelector('#aiPanel .ai-quick, #aiPanel .ai-setup'), null, { timeout: 15000 }).catch(() => {});
+    const ai = await A.evaluate(() => (document.querySelector('#aiPanel .ai-quick') ? 'switched on' : document.querySelector('#aiPanel .ai-setup') ? 'not set up yet' : ''));
+    ok('AI assistant panel opens', !!ai, ai);
+    await A.click('#aiBtn');
+
     // 3. Start a meeting
     await A.click('#tabMeetings'); await A.click('#startMeeting');
     await A.waitForSelector('.call', { timeout: 15000 });

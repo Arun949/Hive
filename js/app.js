@@ -4,6 +4,7 @@ import { menu, modal, closeModal, modalOpen, toast, emojiPicker, textPrompt, con
 import { Editor, imageFileToSrc } from './editor.js';
 import { filesEnabled, moveImagesToStorage, workerFetch } from './files.js';
 import { Comments } from './comments.js';
+import { AI } from './ai.js';
 import { templateChooser, isBlank } from './templates.js';
 import { getIcalUrl, setIcalUrl, loadExternal } from './calsync.js';
 import { DatabaseView, displayText } from './database.js';
@@ -105,6 +106,7 @@ class App {
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.store.flush(); });
     startReminderWatch(this);
     this.comments = new Comments(this);
+    this.ai = new AI(this);
     if (filesEnabled() && adapter instanceof SupabaseAdapter) loadExternal(this).then(() => { if (this.store.get(this.current)?.meetings) this.renderPage(); });
     this.startPresence();
     this.renderSidebar();
@@ -265,7 +267,8 @@ class App {
     $('startMeeting').onclick = () => startInstant(this);
     $('scheduleMeeting').onclick = () => scheduleDialog(this);
     $('themeBtn').onclick = () => { this.prefs.theme = document.documentElement.classList.contains('dark') ? 'light' : 'dark'; this.savePrefs(); this.applyTheme(); this.renderPage(); };
-    $('commentsBtn').onclick = () => { if (this.comments?.open) this.comments.close(); else this.comments?.openPanel(this.current); };
+    $('commentsBtn').onclick = () => { if (this.comments?.open) this.comments.close(); else { this.ai?.close(); this.comments?.openPanel(this.current); } };
+    $('aiBtn').onclick = () => this.ai.toggle(this.current);
     $('openInbox').onclick = () => this.comments?.openInbox(modal, closeModal);
     $('favBtn').onclick = () => { const p = this.store.get(this.current); if (p) { this.store.update(p.id, { favorite: !p.favorite }); this.renderTopbar(); } };
     $('moreBtn').onclick = (e) => this.pageMenu(e.currentTarget);
@@ -297,6 +300,7 @@ class App {
     this.renderPage();
     this.presence?.update({ page: this.current || '' }); this.renderPresence?.();
     if (this.comments?.open) this.comments.render(this.current);
+    if (this.ai?.open && !this.ai.busy && this.ai.pageId !== this.current) { this.ai.text = ''; this.ai.render(); }
     if (this.focusTitleNext) { this.focusTitleNext = false; this.focusTitle(); }
     if (callMatch && p) openCall(this, id);
     if (innerWidth < 760) $('app').classList.add('sb-hidden');

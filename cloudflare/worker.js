@@ -27,6 +27,98 @@ async function signedInUser(req, env) {
 }
 const visibleTo = (user) => (p) => !p.private || p.owner === user.id;
 
+// ---------- AI assistant (Claude) ----------
+// The Worker is pasted into the Cloudflare dashboard with no build step, so it calls the
+// Anthropic Messages API with plain fetch instead of the npm SDK.
+const AI_MODEL = 'claude-opus-5-5';
+const AI_MAX_CHARS = 400000; // about 100k tokens of page text
+const AI_TASKS = {
+  summary: 'Summarize this page in a few short paragraphs, then list the key points as bullets.',
+  actions: 'List every action item, decision and owner you can find in this page as a Markdown to-do list ("- [ ] ..."). Put the owner and due date in brackets when the page mentions them. If there are none, say so.',
+  continue: 'Continue writing this page from where it ends, in the same voice, language and format. Return only the new text.',
+  improve: 'Rewrite this page so it is clearer and better organised, keeping every fact and the same language. Return the full rewritten page.',
+  translate: 'Translate this page. If it is in French, translate to English; otherwise translate to French. Keep the Markdown structure.',
+};
+const AI_SYSTEM = `You are the assistant inside Hive, a small team workspace (pages, databases, meetings).
+Answer in Markdown that Hive can turn into blocks: headings (#, ##, ###), paragraphs, "- " bullets, "1. " lists, "- [ ] " to-dos, "> " quotes and fenced code. No tables, no HTML.
+Reply in the language of the user's request unless they ask otherwise. Be concise and concrete.
+When answering from workspace pages, name the page titles you used. If the pages do not contain the answer, say so plainly instead of guessing.`;
+
+function aiPrompt(body) {
+  const clip = (s, n) => (s.length > n ? s.slice(0, n) + '\n\n[... cut for length ...]' : s);
+  const parts = [];
+  if (Array.isArray(body.workspace) && body.workspace.length) {
+    let budget = AI_MAX_CHARS; const docs = [];
+    for (const d of body.workspace) {
+      const text = `<page title="${String(d.title || 'Untitled').replace(/"/g, "'")}">\n${String(d.md || '')}\n</page>`;
+      if (text.length > budget) break;
+      budget -= text.length; docs.push(text);
+    }
+    parts.push('<workspace>\n' + docs.join('\n') + '\n</workspace>');
+  }
+  if (body.page) parts.push(`<current_page title="${String(body.page.title || 'Untitled').replace(/"/g, "'")}">\n${clip(String(body.page.md || ''), AI_MAX_CHARS)}\n</current_page>`);
+  const ask = AI_TASKS[body.task] || String(body.prompt || '').slice(0, 4000);
+  if (body.task && body.prompt) parts.push('Extra instructions: ' + String(body.prompt).slice(0, 4000));
+  parts.push(ask);
+  return parts.join('\n\n');
+}
+
+// Streams the answer back as NDJSON lines: {t:"text"} | {reset:true} | {stop:"refusal"} | {error:"..."} | {done:true}
+async function aiStream(env, body) {
+  const upstream = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: {
+      'x-api-key': env.ANTHROPIC_API_KEY,
+      'anthropic-version': '2023-06-01',
+      'anthropic-beta': 'server-side-fallback-2026-07-01',
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({
+      model: AI_MODEL,
+      max_tokens: 16000,
+      thinking: { type: 'adaptive' },
+      fallbacks: 'default', // if Claude Opus 5.5 declines, Anthropic re-runs it on its recommended fallback model
+      system: AI_SYSTEM,
+      messages: [{ role: 'user', content: aiPrompt(body) }],
+      stream: true,
+    }),
+  });
+  const enc = new TextEncoder();
+  const line = (o) => enc.encode(JSON.stringify(o) + '\n');
+  if (!upstream.ok) {
+    let msg = 'Claude answered ' + upstream.status;
+    try { msg = (await upstream.json()).error?.message || msg; } catch {}
+    return new ReadableStream({ start(c) { c.enqueue(line({ error: msg })); c.close(); } });
+  }
+  const reader = upstream.body.getReader(); const dec = new TextDecoder();
+  return new ReadableStream({
+    async start(c) {
+      let buf = ''; let stop = null;
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let i;
+          while ((i = buf.indexOf('\n\n')) >= 0) {
+            const evt = buf.slice(0, i); buf = buf.slice(i + 2);
+            const data = evt.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).join('');
+            if (!data) continue;
+            let e; try { e = JSON.parse(data); } catch { continue; }
+            if (e.type === 'content_block_start' && e.content_block?.type === 'fallback') c.enqueue(line({ reset: true }));
+            else if (e.type === 'content_block_delta' && e.delta?.type === 'text_delta') c.enqueue(line({ t: e.delta.text }));
+            else if (e.type === 'message_delta' && e.delta?.stop_reason) stop = e.delta.stop_reason;
+            else if (e.type === 'error') c.enqueue(line({ error: e.error?.message || 'Claude stream error' }));
+          }
+        }
+        if (stop === 'refusal') c.enqueue(line({ stop: 'refusal' }));
+        else c.enqueue(line({ done: true, stop }));
+      } catch (err) { c.enqueue(line({ error: String(err.message || err) })); }
+      c.close();
+    },
+  });
+}
+
 // Nightly backup of every page into R2 (backups/YYYY-MM-DD.json), keeping the last 30.
 async function backup(env) {
   if (!env.SUPABASE_SERVICE_KEY) return 'no service key';
@@ -252,6 +344,16 @@ export default {
       if (!user) return json({ error: 'sign in first' }, 401);
       try { await sendMail(env, user.email, '🐝 Hive email test', mailHtml('Email notifications work', ['You will get emails for your reminders, meetings starting soon, and when someone @mentions you.'], env.SITE_URL, 'Open Hive')); return json({ ok: true, to: user.email }); }
       catch (e) { return json({ error: e.message }, 500); }
+    }
+
+    if (req.method === 'GET' && url.pathname === '/ai') return json({ enabled: !!env.ANTHROPIC_API_KEY, model: AI_MODEL });
+    if (req.method === 'POST' && url.pathname === '/ai') {
+      const user = await signedInUser(req, env);
+      if (!user) return json({ error: 'sign in first' }, 401);
+      if (!env.ANTHROPIC_API_KEY) return json({ error: 'The AI assistant is not set up yet (ANTHROPIC_API_KEY is missing on the Worker).' }, 503);
+      let body; try { body = await req.json(); } catch { return json({ error: 'bad request' }, 400); }
+      if (!body.task && !String(body.prompt || '').trim()) return json({ error: 'ask something' }, 400);
+      return new Response(await aiStream(env, body), { headers: { ...cors, 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store' } });
     }
 
     if (url.pathname === '/') return new Response('Hive file storage is running.', { headers: cors });

@@ -70,6 +70,7 @@ export class Comments {
 
   /* ---------- side panel ---------- */
   openPanel(pageId, focusBlock = null) {
+    this.app.ai?.close();
     this.open = true; this.focusBlock = focusBlock;
     this.render(pageId);
   }

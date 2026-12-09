@@ -16,6 +16,13 @@ A team workspace for pages, notes, and databases. It runs as a static site (GitH
 - **Backup** of the whole workspace to one JSON file, and restore.
 - **Team sync** through Supabase: sign-in, shared pages, live updates. Without Supabase it works in a single browser (IndexedDB).
 - **Meetings**: schedule meetings (calendar, table and board views), add them to Google Calendar or Outlook/Apple (.ics), and meet by video inside Hive with camera, mic, screen share, a chat panel and automatic notes (live transcript, action items, chat log saved to the meeting page). Video calls are peer-to-peer and work best for up to about 6 people; automatic notes use the browser's speech recognition (Chrome or Edge).
+- **Calendar and reminders** on any day, with email reminders and a calendar feed you can subscribe to from Google, Outlook or Apple. Your Google calendar can also be shown inside Hive.
+- **Live co-editing**: several people can edit the same page; changes merge and you see who is on which page.
+- **Comments and @mentions** on pages and blocks, with an Inbox and email notifications.
+- **Page history** (restore older versions) and **nightly backups** to Cloudflare R2.
+- **Private pages** only you can see, and **templates** for new pages.
+- **Install as an app** on phone or desktop, with offline reading.
+- **AI assistant (Claude)**: summarize a page or meeting, pull out action items, continue or improve writing, translate FR ⇄ EN, and ask questions across the whole workspace.
 - Light and dark mode. Works on phones too.
 
 ## Set up (about 15 minutes, once)
@@ -68,16 +75,11 @@ In Notion, open **Settings → Workspace → Export all workspace content** (or 
 
 Next candidates, roughly in order:
 
-1. Comments and @mentions on pages and blocks
-2. Page history (restore older versions)
-3. Per-page sharing and permissions (private pages, guests, read-only)
-4. Real-time co-editing of the same page (character-level merge)
-5. Templates (meeting notes, interview notes, weekly plan)
-6. Relations and rollups between databases, formulas
-7. File attachments in Supabase Storage instead of inside pages
-8. Synced blocks, inline databases inside pages, columns layout
-9. AI assistant on pages (summarize, draft, Q&A over the workspace)
-10. Audit log and workspace analytics
+1. Relations and rollups between databases, formulas
+2. Guests and read-only sharing per page
+3. Synced blocks, inline databases inside pages, columns layout
+4. File attachments (PDF, docs) next to images in R2
+5. Audit log and workspace analytics
 
 ## Project layout
 
@@ -114,3 +116,20 @@ and pages only keep a link. Images load lazily.
 
 Only signed-in team members can upload, because the Worker checks the Supabase session. Image links are random and unguessable, but anyone who has a link can open it.
 (You can also deploy with `npx wrangler deploy` from `cloudflare/`.)
+
+## Worker extras: backups, email, calendar feed, AI
+
+The same Worker also runs nightly backups, email notifications, the calendar feed and the AI assistant.
+Add these in the Worker's **Settings → Variables and Secrets** (use *Secret* for keys), then add a
+**Cron Trigger** `*/15 * * * *` under **Settings → Triggers**:
+
+| Name | What it is |
+| --- | --- |
+| `SUPABASE_SERVICE_KEY` | Supabase → Project Settings → API keys → secret key. Lets the Worker read pages for backups and emails. |
+| `CAL_TOKEN` | Any long random text. Forms the private calendar feed link. |
+| `BREVO_API_KEY`, `MAIL_FROM` | Free Brevo account (300 emails/day) and a sender address you verified there. |
+| `SITE_URL` | `https://arunkumaraluru.dev/Hive/` |
+| `TIMEZONE` | `Europe/Paris` |
+| `ANTHROPIC_API_KEY` | API key from console.anthropic.com. Turns on the AI assistant (Claude Opus 5.5, with Anthropic's automatic fallback model if a request is declined). |
+
+Page text you send to the assistant goes to Anthropic to be answered. Only signed-in team members can use it.
