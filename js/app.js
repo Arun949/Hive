@@ -4,6 +4,7 @@ import { menu, modal, closeModal, modalOpen, toast, emojiPicker, textPrompt, con
 import { Editor, imageFileToSrc } from './editor.js';
 import { filesEnabled, moveImagesToStorage, workerFetch } from './files.js';
 import { Comments } from './comments.js';
+import { templateChooser, isBlank } from './templates.js';
 import { DatabaseView, displayText } from './database.js';
 import { collectFiles, buildPages } from './importer.js';
 import { meetingsDb, isMeeting, meetingCard, scheduleDialog, startInstant, openCall, upcoming, reminderDialog, reminderCard, isReminder, ensureTypeProp, startReminderWatch } from './meetings.js';
@@ -240,6 +241,7 @@ class App {
   onLocalEdit(id) {
     const p = this.store.get(id);
     if (p) { p.updatedBy = this.store.userName || ''; }
+    if (p && !isBlank(p)) document.querySelector('.tpl-chooser')?.remove();
     $('updatedAt').textContent = 'Edited just now';
   }
 
@@ -321,7 +323,7 @@ class App {
   renderSidebar() {
     const tree = $('pageTree');
     tree.innerHTML = '';
-    const roots = this.store.children(null).filter((p) => !p.meetings);
+    const roots = this.store.children(null).filter((p) => !p.meetings && !p.template);
     if (!roots.length) tree.append(h('div', { class: 'tree-empty' }, 'No pages yet'));
     roots.forEach((p) => tree.append(this.treeNode(p, 0)));
     const favs = this.store.live().filter((p) => p.favorite && !this.store.isTrashed(p));
@@ -358,7 +360,7 @@ class App {
   }
   treeNode(p, depth, flat = false) {
     const wrap = h('div');
-    const kids = p.kind === 'db' ? [] : this.store.children(p.id);
+    const kids = p.kind === 'db' ? [] : this.store.children(p.id).filter((k) => !k.template);
     const open = !flat && p.kind !== 'db' && this.expanded.has(p.id);
     const row = h('div', { class: 'tree-row' + (p.id === this.current ? ' active' : ''), 'data-id': p.id, style: `padding-left:${4 + depth * 14}px`, draggable: flat ? null : 'true' });
     const tw = h('span', { class: 'tw' }, p.kind === 'db' ? '' : open ? '▼' : '▶');
@@ -478,6 +480,8 @@ class App {
     } else {
       if (isMeeting(this, p)) page.append(isReminder(this, p) ? reminderCard(this, p) : meetingCard(this, p));
       if (this.store.isRow(p)) page.append(this.rowProps(p));
+      if (p.template) page.append(h('div', { class: 'tpl-banner' }, '🧩 This page is a template. It shows up when someone starts a new page. ', h('button', { class: 'btn', onclick: () => { this.store.update(p.id, { template: false }); this.renderPage(); this.renderSidebar(); } }, 'Stop using as template')));
+      if (isBlank(p) && !this.store.isRow(p)) page.append(templateChooser(this, p));
       const holder = h('div');
       page.append(holder);
       this.editor = new Editor(holder, p, this);
@@ -581,6 +585,7 @@ class App {
       { label: 'Copy link', icon: '🔗', action: () => { navigator.clipboard?.writeText(location.href.split('#')[0] + '#/' + id); toast('Link copied'); } },
       p.kind !== 'db' ? { label: p.fullWidth ? 'Normal width' : 'Full width', icon: '↔', action: () => { this.store.update(id, { fullWidth: !p.fullWidth }); this.renderPage(); } } : null,
       { label: 'Version history', icon: '🕘', action: () => this.openHistory(id) },
+      p.kind !== 'db' && !p.template ? { label: 'Save as template', icon: '🧩', action: () => { const c = this.duplicate(id, null); this.store.update(c.id, { template: true, title: (p.title || 'Untitled') + ' template', favorite: false }); toast('Saved as a template. It now appears on every new page.'); } } : null,
       { label: 'Export as Markdown', icon: '⬇', action: () => this.exportMd(id) },
       { label: 'Print / save as PDF', icon: '🖨', action: () => { if (id !== this.current) this.go(id); setTimeout(() => print(), 300); } },
       { sep: true },

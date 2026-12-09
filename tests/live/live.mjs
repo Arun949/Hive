@@ -148,6 +148,8 @@ try {
     await A.evaluate((id) => window.hive.comments.add(id, { blockId: 'b1', text: 'Automated test comment @hive-test' }), coPage);
     let seen = false;
     for (let i = 0; i < 16 && !seen; i++) { await B.waitForTimeout(500); seen = await B.evaluate((id) => (window.hive.store.get(id).comments || []).some((c) => c.text.startsWith('Automated test comment')), coPage); }
+    if (!seen) console.log('DEBUG', JSON.stringify(await A.evaluate((id) => { const s = window.hive.store, p = s.get(id); return { aComments: (p.comments || []).length, dirty: [...s.dirty], status: s.status, rev: p.rev, baseRev: p.baseRev }; }, coPage)),
+      JSON.stringify(await B.evaluate((id) => { const s = window.hive.store, p = s.get(id); return { bComments: (p.comments || []).length, dirty: [...s.dirty], rev: p.rev, base: s.base.get(id)?.rev }; }, coPage)));
     ok('comments reach teammates', seen);
   }
 } catch (e) {
