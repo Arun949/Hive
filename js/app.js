@@ -249,6 +249,7 @@ class App {
     $('collapseSidebar').onclick = () => { $('app').classList.add('sb-hidden'); };
     $('expandSidebar').onclick = () => { $('app').classList.remove('sb-hidden'); };
     $('newRootPage').onclick = $('newPageBottom').onclick = () => { const p = this.store.create({}); this.go(p.id, { focusTitle: true }); };
+    $('newPrivPage').onclick = () => { const p = this.store.create({ private: true, owner: this.store.adapter.user?.id || 'local' }); this.go(p.id, { focusTitle: true }); };
     $('newDbBottom').onclick = () => { const p = this.store.create({ kind: 'db', title: '' }); this.go(p.id, { focusTitle: true }); };
     $('openSearch').onclick = () => this.openSearch();
     $('openTrash').onclick = () => this.openTrash();
@@ -323,7 +324,12 @@ class App {
   renderSidebar() {
     const tree = $('pageTree');
     tree.innerHTML = '';
-    const roots = this.store.children(null).filter((p) => !p.meetings && !p.template);
+    const allRoots = this.store.children(null).filter((p) => !p.meetings && !p.template);
+    const privRoots = allRoots.filter((p) => p.private);
+    const roots = allRoots.filter((p) => !p.private);
+    $('privSection').classList.toggle('hidden', !privRoots.length);
+    $('privTree').innerHTML = '';
+    privRoots.forEach((p) => $('privTree').append(this.treeNode(p, 0)));
     if (!roots.length) tree.append(h('div', { class: 'tree-empty' }, 'No pages yet'));
     roots.forEach((p) => tree.append(this.treeNode(p, 0)));
     const favs = this.store.live().filter((p) => p.favorite && !this.store.isTrashed(p));
@@ -416,6 +422,7 @@ class App {
     const bc = $('breadcrumbs');
     bc.innerHTML = '';
     if (!p) return;
+    if (p.private) bc.append(h('span', { class: 'priv-badge', title: 'Only you can see this page' }, '🔒 Private'));
     const chain = [...this.store.ancestors(p.id), p];
     chain.forEach((a, i) => {
       if (i) bc.append(h('span', { class: 'sep' }, '/'));
@@ -585,6 +592,9 @@ class App {
       { label: 'Copy link', icon: '🔗', action: () => { navigator.clipboard?.writeText(location.href.split('#')[0] + '#/' + id); toast('Link copied'); } },
       p.kind !== 'db' ? { label: p.fullWidth ? 'Normal width' : 'Full width', icon: '↔', action: () => { this.store.update(id, { fullWidth: !p.fullWidth }); this.renderPage(); } } : null,
       { label: 'Version history', icon: '🕘', action: () => this.openHistory(id) },
+      !p.parentId || !this.store.get(p.parentId)?.private ? (p.private
+        ? { label: 'Share with team', icon: '👥', action: () => this.setPrivate(id, false) }
+        : { label: 'Make private (only me)', icon: '🔒', action: () => this.setPrivate(id, true) }) : null,
       p.kind !== 'db' && !p.template ? { label: 'Save as template', icon: '🧩', action: () => { const c = this.duplicate(id, null); this.store.update(c.id, { template: true, title: (p.title || 'Untitled') + ' template', favorite: false }); toast('Saved as a template. It now appears on every new page.'); } } : null,
       { label: 'Export as Markdown', icon: '⬇', action: () => this.exportMd(id) },
       { label: 'Print / save as PDF', icon: '🖨', action: () => { if (id !== this.current) this.go(id); setTimeout(() => print(), 300); } },
@@ -592,6 +602,13 @@ class App {
       { label: 'Move to trash', icon: '🗑', danger: true, action: () => { this.store.trash(id); toast('Moved to trash'); if (id === this.current || this.store.ancestors(this.current).some((a) => a.id === id)) { location.hash = p.parentId && !this.store.get(p.parentId)?.trashed ? '#/' + p.parentId : ''; } } },
     ].filter(Boolean);
     menu.open(items, anchor);
+  }
+  setPrivate(id, priv) {
+    const owner = this.store.adapter.user?.id || 'local';
+    const ids = [id, ...this.store.descendants(id).map((d) => d.id)];
+    for (const i of ids) { const p = this.store.get(i); if (priv) { p.private = true; p.owner = owner; } else { delete p.private; delete p.owner; } this.store.touch(i, true); }
+    this.renderSidebar(); this.renderPage();
+    toast(priv ? `Private: only you can see this page${ids.length > 1 ? ` and its ${ids.length - 1} sub-page${ids.length > 2 ? 's' : ''}` : ''}.` : 'Shared with your team again.');
   }
   async openHistory(id) {
     const p = this.store.get(id);

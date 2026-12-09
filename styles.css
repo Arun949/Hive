@@ -433,3 +433,4 @@ body.cm-open #main { margin-right: 340px; }
 .tpl-chip { display: inline-flex; gap: 6px; align-items: center; border: 1px solid var(--border); background: var(--bg); color: var(--text); border-radius: 999px; padding: 6px 12px; cursor: pointer; font-size: 14px; }
 .tpl-chip:hover { border-color: var(--accent, #0d9488); background: var(--bg-soft, rgba(0,0,0,.03)); }
 .tpl-banner { background: rgba(99,102,241,.08); border: 1px solid rgba(99,102,241,.3); border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; font-size: 14px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.priv-badge { font-size: 12px; background: rgba(245,158,11,.15); color: #b45309; border-radius: 6px; padding: 1px 8px; margin-right: 8px; }

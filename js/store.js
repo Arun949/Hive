@@ -263,6 +263,8 @@ export class Store {
       createdAt: now, updatedAt: now, ...data,
     };
     if (p.kind === 'db' && !p.db) p.db = defaultDb();
+    const parent = p.parentId && this.pages.get(p.parentId);
+    if (parent?.private && !('private' in data)) { p.private = true; p.owner = parent.owner; } // children of a private page stay private
     this.pages.set(p.id, p);
     this.touch(p.id);
     return p;
