@@ -8,8 +8,11 @@ export const uid = () =>
 /* ---------- IndexedDB adapter ---------- */
 function idb() {
   return new Promise((res, rej) => {
-    const r = indexedDB.open('team-workspace', 1);
-    r.onupgradeneeded = () => r.result.createObjectStore('pages', { keyPath: 'id' });
+    const r = indexedDB.open('team-workspace', 2);
+    r.onupgradeneeded = () => {
+      if (!r.result.objectStoreNames.contains('pages')) r.result.createObjectStore('pages', { keyPath: 'id' });
+      if (!r.result.objectStoreNames.contains('versions')) r.result.createObjectStore('versions', { keyPath: 'vid', autoIncrement: true }).createIndex('page', 'page_id');
+    };
     r.onsuccess = () => res(r.result);
     r.onerror = () => rej(r.error);
   });
@@ -25,13 +28,28 @@ export class LocalAdapter {
       t.onerror = () => rej(t.error);
     });
   }
+  lastVersion = new Map();
   async save(pages) {
     return new Promise((res, rej) => {
-      const tx = this.db.transaction('pages', 'readwrite');
-      const os = tx.objectStore('pages');
-      pages.forEach((p) => os.put(p));
+      const tx = this.db.transaction(['pages', 'versions'], 'readwrite');
+      const os = tx.objectStore('pages'), vs = tx.objectStore('versions');
+      pages.forEach((p) => {
+        // keep the previous state at most every 10 minutes (same rule as the Supabase trigger)
+        if (Date.now() - (this.lastVersion.get(p.id) || 0) > 10 * 60000) {
+          const g = os.get(p.id);
+          g.onsuccess = () => { if (g.result) { vs.add({ page_id: p.id, data: g.result, created_at: new Date().toISOString() }); this.lastVersion.set(p.id, Date.now()); } };
+        }
+        os.put(p);
+      });
       tx.oncomplete = res;
       tx.onerror = () => rej(tx.error);
+    });
+  }
+  async versions(pageId) {
+    return new Promise((res, rej) => {
+      const t = this.db.transaction('versions').objectStore('versions').index('page').getAll(pageId);
+      t.onsuccess = () => res(t.result.sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 60));
+      t.onerror = () => rej(t.error);
     });
   }
   async remove(ids) {
@@ -81,6 +99,11 @@ export class SupabaseAdapter {
     const rows = pages.map((p) => ({ id: p.id, data: p, updated_at: new Date().toISOString(), updated_by: this.user?.id }));
     const { error } = await this.client.from('pages').upsert(rows);
     if (error) throw error;
+  }
+  async versions(pageId) {
+    const { data, error } = await this.client.from('page_versions').select('id, data, created_at').eq('page_id', pageId).order('created_at', { ascending: false }).limit(60);
+    if (error) throw new Error(/page_versions/.test(error.message) ? 'Version history is not set up yet (run supabase/upgrade-2.sql).' : error.message);
+    return data;
   }
   async remove(ids) {
     const { error } = await this.client.from('pages').delete().in('id', ids);

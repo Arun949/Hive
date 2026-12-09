@@ -10,6 +10,14 @@ async function token() {
   return data.session?.access_token || '';
 }
 
+// Call the Hive Worker as the signed-in user.
+export async function workerFetch(path, init = {}) {
+  const res = await fetch(cfg().filesUrl.replace(/\/$/, '') + path, { ...init, headers: { ...(init.headers || {}), Authorization: 'Bearer ' + (await token()) } });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(out.error || 'request failed (' + res.status + ')');
+  return out;
+}
+
 export function dataUrlToBlob(u) {
   const [head, b64] = u.split(',');
   const type = (head.match(/data:([^;]+)/) || [])[1] || 'application/octet-stream';

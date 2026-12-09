@@ -2,7 +2,7 @@ import { Store, LocalAdapter, SupabaseAdapter, uid } from './store.js';
 import { h, esc, textOf, blocksToMd, timeAgo, safeUrl } from './util.js';
 import { menu, modal, closeModal, modalOpen, toast, emojiPicker, textPrompt, confirmBox } from './ui.js';
 import { Editor, imageFileToSrc } from './editor.js';
-import { filesEnabled, moveImagesToStorage } from './files.js';
+import { filesEnabled, moveImagesToStorage, workerFetch } from './files.js';
 import { DatabaseView, displayText } from './database.js';
 import { collectFiles, buildPages } from './importer.js';
 import { meetingsDb, isMeeting, meetingCard, scheduleDialog, startInstant, openCall, upcoming, reminderDialog, reminderCard, isReminder, ensureTypeProp, startReminderWatch } from './meetings.js';
@@ -537,12 +537,51 @@ class App {
       { label: 'Move to…', icon: '↪', action: () => this.pagePicker(anchor, (target) => this.movePage(id, target), { exclude: id, allowRoot: true, onlyPages: true }) },
       { label: 'Copy link', icon: '🔗', action: () => { navigator.clipboard?.writeText(location.href.split('#')[0] + '#/' + id); toast('Link copied'); } },
       p.kind !== 'db' ? { label: p.fullWidth ? 'Normal width' : 'Full width', icon: '↔', action: () => { this.store.update(id, { fullWidth: !p.fullWidth }); this.renderPage(); } } : null,
+      { label: 'Version history', icon: '🕘', action: () => this.openHistory(id) },
       { label: 'Export as Markdown', icon: '⬇', action: () => this.exportMd(id) },
       { label: 'Print / save as PDF', icon: '🖨', action: () => { if (id !== this.current) this.go(id); setTimeout(() => print(), 300); } },
       { sep: true },
       { label: 'Move to trash', icon: '🗑', danger: true, action: () => { this.store.trash(id); toast('Moved to trash'); if (id === this.current || this.store.ancestors(this.current).some((a) => a.id === id)) { location.hash = p.parentId && !this.store.get(p.parentId)?.trashed ? '#/' + p.parentId : ''; } } },
     ].filter(Boolean);
     menu.open(items, anchor);
+  }
+  async openHistory(id) {
+    const p = this.store.get(id);
+    if (!p) return;
+    const list = h('div', { class: 'vh-list' }, h('div', { class: 'muted-note' }, 'Loading…'));
+    const preview = h('div', { class: 'vh-preview' });
+    modal('Version history · ' + (p.title || 'Untitled'), h('div', { class: 'vh' }, list, preview));
+    let versions = [];
+    try { versions = await this.store.adapter.versions?.(id) || []; }
+    catch (e) { list.innerHTML = ''; list.append(h('p', {}, e.message)); return; }
+    list.innerHTML = '';
+    const show = (v, row) => {
+      list.querySelectorAll('.vh-item').forEach((x) => x.classList.toggle('on', x === row));
+      const d = v.data;
+      preview.innerHTML = '';
+      const lines = (d.blocks || []).map((b) => {
+        const t = textOf(b.html || '');
+        if (b.type === 'image') return h('div', { class: 'vh-b muted' }, '🖼 image');
+        if (!t) return null;
+        return h('div', { class: 'vh-b ' + (b.type || 'p') }, (b.type === 'todo' ? (b.checked ? '☑ ' : '☐ ') : b.type === 'bullet' ? '• ' : '') + t);
+      }).filter(Boolean);
+      preview.append(
+        h('div', { class: 'vh-title' }, (d.icon ? d.icon + ' ' : '') + (d.title || 'Untitled')),
+        h('div', { class: 'vh-meta' }, new Date(v.created_at).toLocaleString() + (d.updatedBy ? ' · last edited by ' + d.updatedBy.split('@')[0] : '')),
+        h('div', { class: 'vh-body' }, ...(lines.length ? lines : [h('div', { class: 'muted' }, d.kind === 'db' ? 'Database settings (views and columns)' : 'Empty page')])),
+        h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', onclick: () => {
+          const keep = ['title', 'icon', 'cover', 'blocks', 'props', 'db', 'fullWidth'];
+          const patch = {}; keep.forEach((k) => { if (k in d) patch[k] = JSON.parse(JSON.stringify(d[k])); });
+          this.store.update(id, patch); closeModal(); this.renderPage(); this.renderSidebar(); toast('Version restored. The version before it is kept in history too.');
+        } }, 'Restore this version')));
+    };
+    if (!versions.length) { list.append(h('p', { class: 'muted' }, 'No earlier versions yet. Hive keeps one every 10 minutes while a page is being edited.')); return; }
+    versions.forEach((v, i) => {
+      const row = h('button', { class: 'vh-item' }, h('b', {}, timeAgo(new Date(v.created_at).getTime())), h('span', {}, (v.data.updatedBy || '').split('@')[0] || ''));
+      row.onclick = () => show(v, row);
+      list.append(row);
+      if (i === 0) show(v, row);
+    });
   }
   duplicate(id, parentId, top = true) {
     const src = this.store.get(id);
@@ -731,6 +770,21 @@ class App {
       })(),
       h('h3', {}, 'Backup'),
       h('p', {}, 'Download every page as one file, or move pages from this browser into Supabase by exporting here and importing after connecting.'),
+      filesEnabled() && signedIn ? (() => {
+        const box = h('div', { class: 'bk-list' }, h('div', { class: 'muted-note' }, 'Loading nightly backups…'));
+        const load = async () => {
+          try {
+            const { backups } = await workerFetch('/backups');
+            box.innerHTML = '';
+            if (!backups.length) box.append(h('p', { class: 'muted' }, 'No nightly backups yet. They run every night at 3 AM (Paris time).'));
+            backups.slice(0, 7).forEach((b) => box.append(h('div', { class: 'bk-row' }, h('span', {}, '🗄 ' + b.name.replace('.json', '')), h('span', { class: 'muted' }, (b.size / 1048576).toFixed(1) + ' MB'),
+              h('button', { class: 'btn', onclick: async () => { const data = await workerFetch('/backups/' + b.name); this.download('hive-backup-' + b.name, JSON.stringify(data), 'application/json'); } }, 'Download'))));
+          } catch (e) { box.innerHTML = ''; box.append(h('p', { class: 'muted' }, 'Nightly backups are not set up yet (' + e.message + ').')); }
+        };
+        load();
+        return h('div', {}, h('p', {}, 'Hive saves a full copy of the workspace to Cloudflare every night and keeps 30 days.'), box,
+          h('div', { class: 'btn-row' }, h('button', { class: 'btn', onclick: async (e) => { e.target.disabled = true; try { const r = await workerFetch('/backups/run', { method: 'POST' }); toast('Backup done: ' + r.result); load(); } catch (err) { toast(err.message); } e.target.disabled = false; } }, 'Back up now')));
+      })() : null,
       h('div', { class: 'btn-row' },
         h('button', { class: 'btn', onclick: () => this.download(`hive-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify({ app: 'hive', version: 1, pages: this.store.all() }), 'application/json') }, 'Download backup'),
         h('button', { class: 'btn', onclick: () => { closeModal(); this.openImport(); } }, 'Restore / import')),
