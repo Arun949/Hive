@@ -83,6 +83,26 @@ try {
       ok('upload without sign-in is refused', files.anon === 401, String(files.anon));
     }
 
+    // 2b2. Worker extras: backups (service key), calendar feed (CAL_TOKEN), email (Brevo)
+    const extras = await A.evaluate(async (sendMail) => {
+      if (!window.HIVE_CONFIG.filesUrl) return { skipped: true };
+      const { workerFetch } = await import('./js/files.js');
+      const out = {};
+      const t = async (k, f) => { try { out[k] = await f(); } catch (e) { out[k] = { error: e.message }; } };
+      await t('backup', () => workerFetch('/backups/run', { method: 'POST' }));
+      await t('list', () => workerFetch('/backups'));
+      await t('cal', () => workerFetch('/calendar/link'));
+      if (out.cal?.url) await t('ics', async () => { const r = await fetch(out.cal.url); const x = await r.text(); return { status: r.status, ok: x.startsWith('BEGIN:VCALENDAR') }; });
+      if (sendMail) await t('mail', () => workerFetch('/notify/test', { method: 'POST' }));
+      return out;
+    }, process.env.GITHUB_EVENT_NAME !== 'schedule');
+    if (!extras.skipped) {
+      ok('nightly backup can run (service key works)', !!extras.backup?.ok, extras.backup?.result || extras.backup?.error || '');
+      ok('backups are listed', Array.isArray(extras.list?.backups) && extras.list.backups.length > 0, extras.list?.backups ? extras.list.backups.length + ' backups' : extras.list?.error || '');
+      ok('calendar feed works', !!extras.ics?.ok, extras.ics ? 'HTTP ' + extras.ics.status : extras.cal?.error || '');
+      if ('mail' in extras) ok('email sending works (Brevo)', !!extras.mail?.ok, extras.mail?.to ? 'sent to test user' : extras.mail?.error || '');
+    }
+
     // 2c. AI assistant panel (does not call Claude, to avoid spending on every run)
     await A.click('#aiBtn');
     await A.waitForFunction(() => document.querySelector('#aiPanel .ai-quick, #aiPanel .ai-setup'), null, { timeout: 15000 }).catch(() => {});
@@ -150,6 +170,8 @@ try {
     }
     ok('two people editing one page: both edits kept', merged);
     ok('see who else is on the page', (await A.$$eval('.pr-av', (e) => e.length)) >= 1);
+    const hist = await A.evaluate(async (id) => { try { return { n: (await window.hive.store.adapter.versions(id)).length }; } catch (e) { return { error: e.message }; } }, coPage);
+    ok('page history is saved', hist.n > 0, hist.error || hist.n + ' versions');
 
     // 9. Comments sync between people
     await A.evaluate((id) => window.hive.comments.add(id, { blockId: 'b1', text: 'Automated test comment @hive-test' }), coPage);
