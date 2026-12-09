@@ -78,7 +78,7 @@ function createMeeting(app, { title, date, time, duration, attendees, agenda }) 
   const items = (agenda || '').split('\n').map((s) => s.trim()).filter(Boolean);
   (items.length ? items : ['']).forEach((a) => blocks.push({ id: uid(), type: 'bullet', html: esc(a) }));
   blocks.push({ id: uid(), type: 'h2', html: 'Notes' }, { id: uid(), type: 'p', html: '' });
-  return app.store.create({ parentId: db.id, title: title || 'Meeting', icon: '🎥', props, blocks });
+  return app.store.create({ parentId: db.id, title: title || 'Meeting', icon: '🎥', props, blocks, createdBy: app.store.userName || '' });
 }
 
 export function scheduleDialog(app, { instant = false, day = null } = {}) {
@@ -124,7 +124,7 @@ export function reminderDialog(app, { day = null } = {}) {
     ensureTypeProp(app);
     const props = { [propId(db, 'Date')]: date.value, [propId(db, 'Time')]: allDay.checked ? '' : time.value, [propId(db, 'Duration (min)')]: 0, [propId(db, 'Status')]: optId(db, 'Status', 'Scheduled'), [propId(db, 'Type')]: optId(db, 'Type', 'Reminder') };
     const blocks = [{ id: uid(), type: 'p', html: esc(note.value.trim()) }];
-    app.store.create({ parentId: db.id, title: title.value.trim() || 'Reminder', icon: '🔔', props, blocks });
+    app.store.create({ parentId: db.id, title: title.value.trim() || 'Reminder', icon: '🔔', props, blocks, createdBy: app.store.userName || '' });
     closeModal();
     toast('Reminder set for ' + new Date(date.value + 'T00:00').toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }) + (allDay.checked ? '' : ' at ' + time.value));
     if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
@@ -137,7 +137,7 @@ export function reminderDialog(app, { day = null } = {}) {
       h('div', {}, h('label', {}, 'Date'), date), h('div', {}, h('label', {}, 'Time'), time),
       h('label', { style: 'display:flex;gap:6px;align-items:center;margin-bottom:8px' }, allDay, 'All day')),
     h('label', {}, 'Note'), note,
-    h('p', { class: 'muted', style: 'font-size:12px' }, 'Hive pops up the reminder at that time while Hive is open in a tab. It is shared with your team.'),
+    h('p', { class: 'muted', style: 'font-size:12px' }, 'Hive pops up the reminder while it is open, and emails you at that time once email is set up. It is shared with your team.'),
     h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', onclick: save }, '🔔 Save reminder'))));
   title.focus();
 }

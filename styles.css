@@ -434,3 +434,5 @@ body.cm-open #main { margin-right: 340px; }
 .tpl-chip:hover { border-color: var(--accent, #0d9488); background: var(--bg-soft, rgba(0,0,0,.03)); }
 .tpl-banner { background: rgba(99,102,241,.08); border: 1px solid rgba(99,102,241,.3); border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; font-size: 14px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .priv-badge { font-size: 12px; background: rgba(245,158,11,.15); color: #b45309; border-radius: 6px; padding: 1px 8px; margin-right: 8px; }
+.cal .cal-item.ext { background: rgba(66,133,244,.1); box-shadow: 0 0 0 1px rgba(66,133,244,.4); color: #1a56db; cursor: default; }
+html.dark .cal .cal-item.ext { color: #93c5fd; }

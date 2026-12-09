@@ -341,6 +341,8 @@ export class DatabaseView {
       const tm = (r) => (timeProp && String(r.props?.[timeProp.id] || '').trim()) || '';
       rows.filter((r) => (getVal(r, prop) || '').slice(0, 10) === key).sort((a, b) => (tm(a) || '00').localeCompare(tm(b) || '00')).forEach((r) =>
         cell.append(h('div', { class: 'cal-item' + (r.icon === '🔔' ? ' rem' : ''), title: r.title || '', onclick: (e) => { e.stopPropagation(); this.app.go(r.id); } }, (tm(r) ? tm(r) + ' ' : '') + (r.icon ? r.icon + ' ' : '') + (r.title || 'Untitled'))));
+      if (this.page.meetings) for (const x of (this.app.externalEvents || []).filter((x) => x.date === key))
+        cell.append(h('div', { class: 'cal-item ext', title: 'From your own calendar' }, (x.time ? x.time + ' ' : '') + '📆 ' + x.title));
       if (this.page.meetings && this.app.calendarDayMenu) {
         cell.addEventListener('click', () => this.app.calendarDayMenu(key, cell));
         cell.title = 'Click to add a meeting or reminder';

@@ -18,6 +18,13 @@ export async function workerFetch(path, init = {}) {
   return out;
 }
 
+export async function workerText(path) {
+  const res = await fetch(cfg().filesUrl.replace(/\/$/, '') + path, { headers: { Authorization: 'Bearer ' + (await token()) } });
+  const txt = await res.text();
+  if (!res.ok) { let m = txt; try { m = JSON.parse(txt).error; } catch {} throw new Error(m || 'request failed (' + res.status + ')'); }
+  return txt;
+}
+
 export function dataUrlToBlob(u) {
   const [head, b64] = u.split(',');
   const type = (head.match(/data:([^;]+)/) || [])[1] || 'application/octet-stream';

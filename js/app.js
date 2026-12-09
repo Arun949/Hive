@@ -5,6 +5,7 @@ import { Editor, imageFileToSrc } from './editor.js';
 import { filesEnabled, moveImagesToStorage, workerFetch } from './files.js';
 import { Comments } from './comments.js';
 import { templateChooser, isBlank } from './templates.js';
+import { getIcalUrl, setIcalUrl, loadExternal } from './calsync.js';
 import { DatabaseView, displayText } from './database.js';
 import { collectFiles, buildPages } from './importer.js';
 import { meetingsDb, isMeeting, meetingCard, scheduleDialog, startInstant, openCall, upcoming, reminderDialog, reminderCard, isReminder, ensureTypeProp, startReminderWatch } from './meetings.js';
@@ -104,6 +105,7 @@ class App {
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.store.flush(); });
     startReminderWatch(this);
     this.comments = new Comments(this);
+    if (filesEnabled() && adapter instanceof SupabaseAdapter) loadExternal(this).then(() => { if (this.store.get(this.current)?.meetings) this.renderPage(); });
     this.startPresence();
     this.renderSidebar();
     this.route();
@@ -819,6 +821,26 @@ class App {
           const { error } = await adapter.client.auth.updateUser({ password: newPass.value });
           toast(error ? error.message : 'Password updated');
         } }, 'Update password'))) : null,
+      filesEnabled() && signedIn ? h('div', {},
+        h('h3', {}, 'Calendar sync'),
+        h('p', {}, h('b', {}, 'See Hive in Google Calendar: '), 'subscribe to the team calendar link. Meetings and reminders appear in Google and update by themselves.'),
+        (() => { const out = h('div'); const btn = h('button', { class: 'btn', onclick: async () => {
+          try { const { url } = await workerFetch('/calendar/link'); out.innerHTML = '';
+            const inp = h('input', { type: 'text', readonly: true, value: url, onclick: (e) => e.target.select() });
+            out.append(inp, h('div', { class: 'btn-row' }, h('button', { class: 'btn', onclick: () => { navigator.clipboard?.writeText(url); toast('Calendar link copied'); } }, '🔗 Copy link'),
+              h('a', { class: 'btn', href: 'https://calendar.google.com/calendar/r/settings/addbyurl', target: '_blank', rel: 'noopener' }, 'Open Google Calendar → From URL')),
+              h('p', { class: 'muted', style: 'font-size:12px' }, 'Paste the link there and click Add calendar. Google refreshes it every few hours. Keep the link to your team.'));
+          } catch (e) { out.innerHTML = ''; out.append(h('p', { class: 'muted' }, 'Not set up yet (' + e.message + ').')); }
+        } }, 'Get my calendar link'); return h('div', {}, btn, out); })(),
+        h('p', { style: 'margin-top:14px' }, h('b', {}, 'See Google Calendar in Hive: '), 'paste your calendar\'s secret iCal address. Its events show on the Hive calendar (only for you).'),
+        (() => { const inp = h('input', { type: 'text', placeholder: 'https://calendar.google.com/calendar/ical/…/basic.ics', value: getIcalUrl() });
+          return h('div', {}, inp, h('div', { class: 'btn-row' },
+            h('button', { class: 'btn', onclick: async () => { setIcalUrl(inp.value.trim()); await loadExternal(this); toast(this.externalError && inp.value ? 'Could not read it: ' + this.externalError : (inp.value ? `Loaded ${this.externalEvents.length} events` : 'Removed')); this.externalError = null; } }, 'Save'),
+            h('a', { class: 'btn', href: 'https://calendar.google.com/calendar/r/settings', target: '_blank', rel: 'noopener' }, 'Where do I find it?')),
+            h('p', { class: 'muted', style: 'font-size:12px' }, 'Google Calendar → Settings → click your calendar → Integrate calendar → "Secret address in iCal format".')); })(),
+        h('h3', {}, 'Email notifications'),
+        h('p', {}, 'Hive emails you for your reminders, 15 minutes before meetings you attend, and when someone @mentions you.'),
+        h('div', { class: 'btn-row' }, h('button', { class: 'btn', onclick: async (e) => { e.target.disabled = true; try { const r = await workerFetch('/notify/test', { method: 'POST' }); toast('Test email sent to ' + r.to); } catch (err) { toast('Email not working yet: ' + err.message); } e.target.disabled = false; } }, 'Send me a test email'))) : null,
       h('h3', {}, 'Image storage'),
       (() => {
         const inPages = this.store.all().reduce((n, p) => n + (String(p.cover || '').startsWith('data:image/') ? 1 : 0) + (p.blocks || []).filter((b) => b.type === 'image' && String(b.src || '').startsWith('data:image/')).length, 0);
