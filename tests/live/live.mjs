@@ -143,6 +143,12 @@ try {
     }
     ok('two people editing one page: both edits kept', merged);
     ok('see who else is on the page', (await A.$$eval('.pr-av', (e) => e.length)) >= 1);
+
+    // 9. Comments sync between people
+    await A.evaluate((id) => window.hive.comments.add(id, { blockId: 'b1', text: 'Automated test comment @hive-test' }), coPage);
+    let seen = false;
+    for (let i = 0; i < 16 && !seen; i++) { await B.waitForTimeout(500); seen = await B.evaluate((id) => (window.hive.store.get(id).comments || []).some((c) => c.text.startsWith('Automated test comment')), coPage); }
+    ok('comments reach teammates', seen);
   }
 } catch (e) {
   ok('test run finished without crashing', false, e.message.split('\n')[0]);

@@ -3,6 +3,7 @@ import { h, esc, textOf, blocksToMd, timeAgo, safeUrl } from './util.js';
 import { menu, modal, closeModal, modalOpen, toast, emojiPicker, textPrompt, confirmBox } from './ui.js';
 import { Editor, imageFileToSrc } from './editor.js';
 import { filesEnabled, moveImagesToStorage, workerFetch } from './files.js';
+import { Comments } from './comments.js';
 import { DatabaseView, displayText } from './database.js';
 import { collectFiles, buildPages } from './importer.js';
 import { meetingsDb, isMeeting, meetingCard, scheduleDialog, startInstant, openCall, upcoming, reminderDialog, reminderCard, isReminder, ensureTypeProp, startReminderWatch } from './meetings.js';
@@ -101,6 +102,7 @@ class App {
     window.addEventListener('beforeunload', (e) => { if (this.store.dirty.size) { this.store.flush(); e.preventDefault(); } });
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.store.flush(); });
     startReminderWatch(this);
+    this.comments = new Comments(this);
     this.startPresence();
     this.renderSidebar();
     this.route();
@@ -194,6 +196,7 @@ class App {
     if (ev.remote) {
       const cur = this.current && this.store.get(this.current);
       const affects = !ev.id || ev.id === this.current || (cur && (cur.kind === 'db' || this.store.get(ev.id)?.parentId === this.current));
+      if (ev.id === this.current && this.comments?.open && !document.getElementById('cmPanel')?.contains(document.activeElement)) this.comments.refresh();
       if (affects && ev.id === this.current && this.editor && cur && cur.kind !== 'db') {
         this.editor.remoteRefresh();
         const t = document.querySelector('.page-title');
@@ -212,6 +215,13 @@ class App {
     this.me = { id: CLIENT_ID, name, color: colors[n], page: this.current || '' };
     this.peers = [];
     try { this.presence = this.store.adapter.presence?.(this.me, (peers) => { this.peers = peers; this.renderPresence(); }); } catch (e) { console.warn(e); }
+  }
+  renderInboxBadge() {
+    const n = this.comments?.unread() || 0;
+    const b = $('inboxCount'); if (b) { b.textContent = n || ''; b.classList.toggle('hidden', !n); }
+    const p = this.store.get(this.current);
+    const open = (p?.comments || []).filter((c) => !c.parent && !c.resolved).length;
+    const cb = $('commentsBtn'); if (cb) cb.textContent = open ? '💬 ' + open : '💬';
   }
   renderPresence() {
     const box = $('presence'); if (!box) return;
@@ -250,6 +260,8 @@ class App {
     $('startMeeting').onclick = () => startInstant(this);
     $('scheduleMeeting').onclick = () => scheduleDialog(this);
     $('themeBtn').onclick = () => { this.prefs.theme = document.documentElement.classList.contains('dark') ? 'light' : 'dark'; this.savePrefs(); this.applyTheme(); this.renderPage(); };
+    $('commentsBtn').onclick = () => { if (this.comments?.open) this.comments.close(); else this.comments?.openPanel(this.current); };
+    $('openInbox').onclick = () => this.comments?.openInbox(modal, closeModal);
     $('favBtn').onclick = () => { const p = this.store.get(this.current); if (p) { this.store.update(p.id, { favorite: !p.favorite }); this.renderTopbar(); } };
     $('moreBtn').onclick = (e) => this.pageMenu(e.currentTarget);
     $('wsName').onclick = (e) => textPrompt(e.currentTarget, { value: this.prefs.wsName || 'Hive', placeholder: 'Workspace name', onSubmit: (v) => { this.prefs.wsName = v || 'Hive'; this.savePrefs(); $('wsName').textContent = this.prefs.wsName; document.title = this.prefs.wsName; } });
@@ -279,6 +291,7 @@ class App {
     this.renderSidebar();
     this.renderPage();
     this.presence?.update({ page: this.current || '' }); this.renderPresence?.();
+    if (this.comments?.open) this.comments.render(this.current);
     if (this.focusTitleNext) { this.focusTitleNext = false; this.focusTitle(); }
     if (callMatch && p) openCall(this, id);
     if (innerWidth < 760) $('app').classList.add('sb-hidden');
@@ -316,7 +329,7 @@ class App {
     $('favList').innerHTML = '';
     favs.forEach((p) => $('favList').append(this.treeNode(p, 0, true)));
     localStorage.setItem('hive:expanded', JSON.stringify([...this.expanded]));
-    setTimeout(() => this.renderPresence?.(), 0);
+    setTimeout(() => { this.renderPresence?.(); this.renderInboxBadge(); }, 0);
     const cur = this.store.get(this.current);
     this.setTab(cur && (cur.meetings || isMeeting(this, cur)) ? 'meetings' : (this.tab === 'meetings' && !cur ? 'meetings' : (cur ? 'pages' : this.tab || 'pages')));
     const up = upcoming(this, 6);

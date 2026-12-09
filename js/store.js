@@ -148,7 +148,7 @@ export function mergePage(base, local, remote) {
   base = base || {};
   const out = {};
   for (const k of new Set([...Object.keys(local), ...Object.keys(remote)])) {
-    if (k === 'blocks' || k === 'props') continue;
+    if (k === 'blocks' || k === 'props' || k === 'comments') continue;
     out[k] = !same(local[k], base[k]) ? local[k] : remote[k];
   }
   // properties: per field
@@ -178,6 +178,17 @@ export function mergePage(base, local, remote) {
     res.splice(at, 0, b);
   });
   out.blocks = res;
+  // comments: keep everyone's, prefer my copy of one I changed (resolve/edit), drop ones deleted on one side only if untouched
+  const cm = (arr) => new Map((arr || []).map((c) => [c.id, c]));
+  const CB = cm(base.comments), CL = cm(local.comments), CR = cm(remote.comments);
+  const comments = [];
+  for (const id of new Set([...CL.keys(), ...CR.keys()])) {
+    const l = CL.get(id), r = CR.get(id), b = CB.get(id);
+    if (l && r) comments.push(!same(l, b) ? l : r);
+    else if (l && (!b || !same(l, b))) comments.push(l);
+    else if (r && (!b || !same(r, b))) comments.push(r);
+  }
+  if (comments.length || local.comments || remote.comments) out.comments = comments.sort((a, b) => a.ts - b.ts);
   return out;
 }
 const replaceInPlace = (obj, data) => { for (const k of Object.keys(obj)) if (!(k in data)) delete obj[k]; Object.assign(obj, data); };

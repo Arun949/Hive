@@ -126,6 +126,7 @@ export class Editor {
     const only = this.blocks.length === 1 && this.blocks[0].type === 'p' && !this.blocks[0].html;
     this.wrap.firstChild?.classList.toggle('only', only);
     if (focus) this.focus(focus.id, focus.offset);
+    this.app.comments?.decorate(this);
   }
   // Redraw after a teammate's change without disturbing the block I'm typing in.
   remoteRefresh() {
@@ -141,6 +142,7 @@ export class Editor {
     });
     this.wrap.classList.toggle('single', this.blocks.length === 1);
     if (keepEl && off != null && document.contains(act)) { act.focus(); setCaret(act, off); }
+    this.app.comments?.decorate(this);
   }
   el(id) { return this.wrap.querySelector(`.block[data-id="${id}"]`); }
   focus(id, offset = 'end') {
@@ -570,6 +572,7 @@ export class Editor {
   /* ---- block menu ---- */
   blockMenu(b, anchor) {
     const items = [
+      { label: 'Comment', icon: '💬', action: () => this.app.comments?.openPanel(this.page.id, b.id) },
       { label: 'Delete', icon: '🗑', danger: true, action: () => { this.removeBlock(b.id); this.render(); } },
       { label: 'Duplicate', icon: '⧉', sub: 'Ctrl+D', action: () => this.duplicate(b) },
       { label: 'Move up', icon: '↑', action: () => this.move(b, -1) },
