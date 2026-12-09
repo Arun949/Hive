@@ -1,4 +1,4 @@
-import { Store, LocalAdapter, SupabaseAdapter, uid } from './store.js';
+import { Store, LocalAdapter, SupabaseAdapter, uid, CLIENT_ID } from './store.js';
 import { h, esc, textOf, blocksToMd, timeAgo, safeUrl } from './util.js';
 import { menu, modal, closeModal, modalOpen, toast, emojiPicker, textPrompt, confirmBox } from './ui.js';
 import { Editor, imageFileToSrc } from './editor.js';
@@ -101,6 +101,7 @@ class App {
     window.addEventListener('beforeunload', (e) => { if (this.store.dirty.size) { this.store.flush(); e.preventDefault(); } });
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.store.flush(); });
     startReminderWatch(this);
+    this.startPresence();
     this.renderSidebar();
     this.route();
   }
@@ -193,10 +194,37 @@ class App {
     if (ev.remote) {
       const cur = this.current && this.store.get(this.current);
       const affects = !ev.id || ev.id === this.current || (cur && (cur.kind === 'db' || this.store.get(ev.id)?.parentId === this.current));
-      if (affects) {
+      if (affects && ev.id === this.current && this.editor && cur && cur.kind !== 'db') {
+        this.editor.remoteRefresh();
+        const t = document.querySelector('.page-title');
+        if (t && document.activeElement !== t && t.textContent !== (cur.title || '')) t.textContent = cur.title || '';
+        $('updatedAt').textContent = 'Edited just now' + (cur.updatedBy ? ' by ' + cur.updatedBy.split('@')[0] : '');
+      } else if (affects) {
         if (document.activeElement && $('content').contains(document.activeElement) && document.activeElement.isContentEditable) this.pendingRemote = true;
         else this.renderPage();
       }
+    }
+  }
+  startPresence() {
+    const name = (this.store.userName || ('Guest ' + CLIENT_ID.slice(-3))).split('@')[0];
+    const colors = ['#ef4444', '#f59e0b', '#10b981', '#0ea5e9', '#8b5cf6', '#ec4899', '#14b8a6'];
+    let n = 0; for (const ch of name) n = (n + ch.charCodeAt(0)) % colors.length;
+    this.me = { id: CLIENT_ID, name, color: colors[n], page: this.current || '' };
+    this.peers = [];
+    try { this.presence = this.store.adapter.presence?.(this.me, (peers) => { this.peers = peers; this.renderPresence(); }); } catch (e) { console.warn(e); }
+  }
+  renderPresence() {
+    const box = $('presence'); if (!box) return;
+    box.innerHTML = '';
+    const here = (this.peers || []).filter((p) => p.page === this.current);
+    const seen = new Set();
+    here.filter((p) => !seen.has(p.name) && seen.add(p.name)).slice(0, 5).forEach((p) => box.append(h('span', { class: 'pr-av', title: p.name + ' is on this page', style: `background:${p.color}` }, p.name[0].toUpperCase())));
+    if (here.length) box.title = here.map((p) => p.name).join(', ') + ' on this page';
+    // sidebar: small dot next to pages where teammates are
+    document.querySelectorAll('.tree-row .pr-dot').forEach((d) => d.remove());
+    for (const p of this.peers || []) {
+      const row = document.querySelector(`.tree-row[data-id="${p.page}"]`);
+      if (row && !row.querySelector('.pr-dot')) row.append(h('span', { class: 'pr-dot', title: p.name, style: `background:${p.color}` }));
     }
   }
   onLocalEdit(id) {
@@ -250,6 +278,7 @@ class App {
     if (p) this.store.ancestors(id).forEach((a) => this.expanded.add(a.id));
     this.renderSidebar();
     this.renderPage();
+    this.presence?.update({ page: this.current || '' }); this.renderPresence?.();
     if (this.focusTitleNext) { this.focusTitleNext = false; this.focusTitle(); }
     if (callMatch && p) openCall(this, id);
     if (innerWidth < 760) $('app').classList.add('sb-hidden');
@@ -287,6 +316,7 @@ class App {
     $('favList').innerHTML = '';
     favs.forEach((p) => $('favList').append(this.treeNode(p, 0, true)));
     localStorage.setItem('hive:expanded', JSON.stringify([...this.expanded]));
+    setTimeout(() => this.renderPresence?.(), 0);
     const cur = this.store.get(this.current);
     this.setTab(cur && (cur.meetings || isMeeting(this, cur)) ? 'meetings' : (this.tab === 'meetings' && !cur ? 'meetings' : (cur ? 'pages' : this.tab || 'pages')));
     const up = upcoming(this, 6);
@@ -317,7 +347,7 @@ class App {
     const wrap = h('div');
     const kids = p.kind === 'db' ? [] : this.store.children(p.id);
     const open = !flat && p.kind !== 'db' && this.expanded.has(p.id);
-    const row = h('div', { class: 'tree-row' + (p.id === this.current ? ' active' : ''), style: `padding-left:${4 + depth * 14}px`, draggable: flat ? null : 'true' });
+    const row = h('div', { class: 'tree-row' + (p.id === this.current ? ' active' : ''), 'data-id': p.id, style: `padding-left:${4 + depth * 14}px`, draggable: flat ? null : 'true' });
     const tw = h('span', { class: 'tw' }, p.kind === 'db' ? '' : open ? '▼' : '▶');
     tw.onclick = (e) => { e.stopPropagation(); if (p.kind === 'db') return; open ? this.expanded.delete(p.id) : this.expanded.add(p.id); this.renderSidebar(); };
     row.append(tw, h('span', { class: 'ti' }, p.icon || (p.kind === 'db' ? '▦' : '📄')), h('span', { class: 'tt' }, p.title || (p.kind === 'db' ? 'Untitled database' : 'Untitled')));

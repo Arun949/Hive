@@ -45,6 +45,15 @@ export class LocalAdapter {
       tx.onerror = () => rej(tx.error);
     });
   }
+  presence(me, onChange) {
+    const bc = new BroadcastChannel('hive-presence'); const peers = new Map(); let state = { ...me };
+    const send = (t) => bc.postMessage({ t, id: me.id, ...state });
+    bc.onmessage = (e) => { const m = e.data; if (m.t === 'bye') peers.delete(m.id); else { peers.set(m.id, { ...m, seen: Date.now() }); if (m.t === 'hi') send('here'); } onChange([...peers.values()]); };
+    setInterval(() => { send('hb'); const now = Date.now(); for (const [k, v] of peers) if (now - v.seen > 12000) peers.delete(k); onChange([...peers.values()]); }, 4000);
+    addEventListener('beforeunload', () => send('bye'));
+    send('hi');
+    return { update: (patch) => { state = { ...state, ...patch }; send('hb'); } };
+  }
   async versions(pageId) {
     return new Promise((res, rej) => {
       const t = this.db.transaction('versions').objectStore('versions').index('page').getAll(pageId);
@@ -100,6 +109,15 @@ export class SupabaseAdapter {
     const { error } = await this.client.from('pages').upsert(rows);
     if (error) throw error;
   }
+  presence(me, onChange) {
+    const ch = this.client.channel('hive-presence', { config: { presence: { key: me.id } } });
+    let state = { ...me };
+    ch.on('presence', { event: 'sync' }, () => {
+      const all = Object.entries(ch.presenceState()).filter(([k]) => k !== me.id).map(([, v]) => v[v.length - 1]);
+      onChange(all);
+    }).subscribe((s) => { if (s === 'SUBSCRIBED') ch.track(state); });
+    return { update: (patch) => { state = { ...state, ...patch }; ch.track(state).catch(() => {}); } };
+  }
   async versions(pageId) {
     const { data, error } = await this.client.from('page_versions').select('id, data, created_at').eq('page_id', pageId).order('created_at', { ascending: false }).limit(60);
     if (error) throw new Error(/page_versions/.test(error.message) ? 'Version history is not set up yet (run supabase/upgrade-2.sql).' : error.message);
@@ -120,7 +138,49 @@ export class SupabaseAdapter {
   }
 }
 
-const CLIENT_ID = uid();
+export const CLIENT_ID = uid();
+const clone = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// Three-way merge so two people editing the same page don't overwrite each other.
+// base = last version both sides agreed on, local = my unsaved copy, remote = what just arrived.
+export function mergePage(base, local, remote) {
+  base = base || {};
+  const out = {};
+  for (const k of new Set([...Object.keys(local), ...Object.keys(remote)])) {
+    if (k === 'blocks' || k === 'props') continue;
+    out[k] = !same(local[k], base[k]) ? local[k] : remote[k];
+  }
+  // properties: per field
+  const bp = base.props || {}, lp = local.props || {}, rp = remote.props || {};
+  out.props = {};
+  for (const k of new Set([...Object.keys(lp), ...Object.keys(rp)])) {
+    const v = !same(lp[k], bp[k]) ? lp[k] : rp[k];
+    if (v !== undefined) out.props[k] = v;
+  }
+  // blocks: per block, keeping both sides' new blocks
+  const map = (arr) => new Map((arr || []).map((b) => [b.id, b]));
+  const B = map(base.blocks), L = map(local.blocks), R = map(remote.blocks);
+  const changedL = (id) => !same(L.get(id), B.get(id));
+  const changedR = (id) => !same(R.get(id), B.get(id));
+  const res = [];
+  for (const rb of remote.blocks || []) {
+    if (L.has(rb.id)) res.push(changedL(rb.id) ? L.get(rb.id) : rb);
+    else if (!B.has(rb.id) || changedR(rb.id)) res.push(rb); // new on their side, or they edited what I deleted
+  }
+  const lb = local.blocks || [];
+  lb.forEach((b, i) => {
+    if (res.some((x) => x.id === b.id)) return;
+    const newHere = !B.has(b.id);
+    if (!newHere && !changedL(b.id)) return; // they deleted it and I didn't touch it
+    let at = 0;
+    for (let j = i - 1; j >= 0; j--) { const k = res.findIndex((x) => x.id === lb[j].id); if (k >= 0) { at = k + 1; break; } }
+    res.splice(at, 0, b);
+  });
+  out.blocks = res;
+  return out;
+}
+const replaceInPlace = (obj, data) => { for (const k of Object.keys(obj)) if (!(k in data)) delete obj[k]; Object.assign(obj, data); };
 
 /* ---------- Store ---------- */
 export class Store {
@@ -137,11 +197,27 @@ export class Store {
   async load() {
     const all = await this.adapter.loadAll();
     this.pages = new Map(all.map((p) => [p.id, p]));
+    this.base = new Map(all.map((p) => [p.id, clone(p)]));
+    this.revs = new Map(); all.forEach((p) => this.remember(p));
     this.adapter.subscribe((ev) => {
-      if (ev.deleted) this.pages.delete(ev.deleted);
+      if (ev.deleted) { this.pages.delete(ev.deleted); this.base.delete(ev.deleted); }
       else if (ev.page && ev.page.clientId !== CLIENT_ID) {
-        const cur = this.pages.get(ev.page.id);
-        if (!cur || (ev.page.updatedAt || 0) >= (cur.updatedAt || 0)) this.pages.set(ev.page.id, ev.page);
+        const r = ev.page, cur = this.pages.get(r.id), base = this.base.get(r.id);
+        this.remember(r);
+        if (!cur) this.pages.set(r.id, r);
+        else {
+          const mine = this.dirty.has(r.id) || this.inFlight?.has(r.id);
+          const missedMine = base?.rev && r.baseRev !== base.rev; // they edited an older copy than my latest save
+          if (mine || missedMine) {
+            // merge from the version both of us started from, keep both sides' edits
+            const anc = (r.baseRev && this.revs.get(r.baseRev)) || base;
+            const merged = mergePage(anc, cur, r);
+            const changed = ['title', 'icon', 'cover', 'blocks', 'props', 'db'].some((k) => !same(merged[k], r[k]));
+            if (changed) { replaceInPlace(cur, { ...merged, rev: r.rev, updatedAt: Date.now(), clientId: CLIENT_ID }); this.dirty.add(r.id); this.schedule(); }
+            else replaceInPlace(cur, r);
+          } else replaceInPlace(cur, r); // keep the same object so open editors stay attached
+        }
+        this.base.set(r.id, clone(r));
       }
       this.emit({ remote: true, id: ev.deleted || ev.page?.id });
     });
@@ -225,14 +301,27 @@ export class Store {
     this.setStatus('Saving…');
     this.timer = setTimeout(() => this.flush(), 600);
   }
+  // remember recent versions by revision id, so merges can find the common starting point
+  remember(p) {
+    if (!p?.rev || !this.revs) return;
+    this.revs.set(p.rev, clone(p));
+    if (this.revs.size > 400) this.revs.delete(this.revs.keys().next().value);
+  }
   async flush() {
     if (!this.dirty.size) return;
     const pages = [...this.dirty].map((id) => this.get(id)).filter(Boolean);
     this.dirty.clear();
+    this.inFlight = new Set(pages.map((p) => p.id));
+    pages.forEach((p) => { p.baseRev = this.base?.get(p.id)?.rev || p.rev || null; p.rev = uid(); });
+    const snap = pages.map((p) => clone(p));
+    snap.forEach((p) => this.remember(p));
     try {
       await this.adapter.save(pages);
+      snap.forEach((p) => this.base?.set(p.id, p));
+      this.inFlight = null;
       this.setStatus(this.adapter.label);
     } catch (e) {
+      this.inFlight = null;
       pages.forEach((p) => this.dirty.add(p.id));
       this.setStatus('Not saved: ' + e.message, true);
     }

@@ -384,3 +384,8 @@ html.dark .cal .cal-item.rem { background: #3b2412; color: #fdba74; box-shadow: 
 
 .bk-list { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
 .bk-row { display: flex; align-items: center; gap: 10px; } .bk-row span:first-child { flex: 1; }
+
+/* Presence */
+.presence { display: inline-flex; margin-right: 8px; }
+.pr-av { width: 24px; height: 24px; border-radius: 50%; color: #fff; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; margin-left: -6px; box-shadow: 0 0 0 2px var(--bg); }
+.pr-dot { width: 7px; height: 7px; border-radius: 50%; margin-left: auto; flex: none; }

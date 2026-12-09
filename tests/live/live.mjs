@@ -41,7 +41,7 @@ async function signIn(p) {
     throw new Error('Sign-in did not finish. Message on screen: ' + (msg || '(none)'));
   }
 }
-let meetingId = null, A, B;
+let meetingId = null, coPage = null, A, B;
 try {
   // 1. Smoke test
   A = await open('A');
@@ -123,11 +123,32 @@ try {
     await B.click('.cbtn.leave'); await A.waitForTimeout(1500);
     await A.click('.cbtn.leave'); await A.waitForTimeout(3000);
     await A.screenshot({ path: `${OUT}/5-after-call.png` });
+
+    // 8. Live co-editing: both edit the same page at once, nothing is lost
+    coPage = await A.evaluate(() => window.hive.store.create({ title: '[Automated test] co-editing', blocks: [{ id: 'b1', type: 'p', html: 'first' }, { id: 'b2', type: 'p', html: 'second' }] }).id);
+    await A.waitForFunction(() => window.hive.store.dirty.size === 0, null, { timeout: 15000 });
+    await B.waitForFunction((id) => !!window.hive.store.get(id), coPage, { timeout: 15000 });
+    await A.evaluate((id) => window.hive.go(id), coPage); await B.evaluate((id) => window.hive.go(id), coPage);
+    await A.waitForTimeout(1500);
+    await Promise.all([
+      A.evaluate((id) => { const s = window.hive.store; s.get(id).blocks[0].html = 'first edited by A'; s.touch(id); }, coPage),
+      B.evaluate((id) => { const s = window.hive.store; s.get(id).blocks[1].html = 'second edited by B'; s.touch(id); }, coPage),
+    ]);
+    let merged = false;
+    for (let i = 0; i < 20 && !merged; i++) {
+      await A.waitForTimeout(500);
+      const [a, b] = await Promise.all([A, B].map((p) => p.evaluate((id) => window.hive.store.get(id).blocks.map((x) => x.html).join('|'), coPage)));
+      merged = a === b && a.includes('edited by A') && a.includes('edited by B');
+      if (i === 19) console.log('A:', a, 'B:', b);
+    }
+    ok('two people editing one page: both edits kept', merged);
+    ok('see who else is on the page', (await A.$$eval('.pr-av', (e) => e.length)) >= 1);
   }
 } catch (e) {
   ok('test run finished without crashing', false, e.message.split('\n')[0]);
   for (const [p, n] of [[A, 'A'], [B, 'B']]) if (p) await p.screenshot({ path: `${OUT}/crash-${n}.png` }).catch(() => {});
 } finally {
+  if (coPage && A) { await A.evaluate((id) => window.hive.store.destroy(id), coPage).catch(() => {}); }
   if (meetingId && A) {
     await A.evaluate((id) => window.hive.store.destroy(id), meetingId).catch(() => {});
     await A.waitForTimeout(2000);

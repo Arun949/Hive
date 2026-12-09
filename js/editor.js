@@ -127,6 +127,21 @@ export class Editor {
     this.wrap.firstChild?.classList.toggle('only', only);
     if (focus) this.focus(focus.id, focus.offset);
   }
+  // Redraw after a teammate's change without disturbing the block I'm typing in.
+  remoteRefresh() {
+    const act = document.activeElement;
+    const blk = act && this.wrap.contains(act) ? act.closest('.block') : null;
+    const keepId = blk?.dataset.id, keepEl = keepId && this.el(keepId);
+    const off = keepEl && act.isContentEditable ? caretOffset(act) : null;
+    this.wrap.innerHTML = '';
+    let n = 0;
+    this.blocks.forEach((b) => {
+      n = b.type === 'number' ? n + 1 : 0;
+      this.wrap.append(b.id === keepId && keepEl ? keepEl : this.renderBlock(b, n));
+    });
+    this.wrap.classList.toggle('single', this.blocks.length === 1);
+    if (keepEl && off != null && document.contains(act)) { act.focus(); setCaret(act, off); }
+  }
   el(id) { return this.wrap.querySelector(`.block[data-id="${id}"]`); }
   focus(id, offset = 'end') {
     const bc = this.el(id)?.querySelector('.bc');
