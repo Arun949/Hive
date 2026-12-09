@@ -223,7 +223,8 @@ export class Store {
             // merge from the version both of us started from, keep both sides' edits
             const anc = (r.baseRev && this.revs.get(r.baseRev)) || base;
             const merged = mergePage(anc, cur, r);
-            const changed = ['title', 'icon', 'cover', 'blocks', 'props', 'db'].some((k) => !same(merged[k], r[k]));
+            const META = new Set(['rev', 'baseRev', 'updatedAt', 'updatedBy', 'clientId']);
+            const changed = [...new Set([...Object.keys(merged), ...Object.keys(r)])].some((k) => !META.has(k) && !same(merged[k], r[k]));
             if (changed) { replaceInPlace(cur, { ...merged, rev: r.rev, updatedAt: Date.now(), clientId: CLIENT_ID }); this.dirty.add(r.id); this.schedule(); }
             else replaceInPlace(cur, r);
           } else replaceInPlace(cur, r); // keep the same object so open editors stay attached
