@@ -92,11 +92,11 @@ try {
       await t('backup', () => workerFetch('/backups/run', { method: 'POST' }));
       await t('list', () => workerFetch('/backups'));
       await t('cal', () => workerFetch('/calendar/link'));
-      if (out.cal?.url) await t('ics', async () => { const r = await fetch(out.cal.url); const x = await r.text(); return { status: r.status, ok: x.startsWith('BEGIN:VCALENDAR') }; });
       if (sendMail) await t('mail', () => workerFetch('/notify/test', { method: 'POST' }));
       return out;
     }, process.env.GITHUB_EVENT_NAME !== 'schedule');
     if (!extras.skipped) {
+      if (extras.cal?.url) { try { const r = await fetch(extras.cal.url); extras.ics = { status: r.status, ok: (await r.text()).startsWith('BEGIN:VCALENDAR') }; } catch (e) { extras.ics = { status: e.message }; } } // like a calendar app would, not from the page
       ok('nightly backup can run (service key works)', !!extras.backup?.ok, extras.backup?.result || extras.backup?.error || '');
       ok('backups are listed', Array.isArray(extras.list?.backups) && extras.list.backups.length > 0, extras.list?.backups ? extras.list.backups.length + ' backups' : extras.list?.error || '');
       ok('calendar feed works', !!extras.ics?.ok, extras.ics ? 'HTTP ' + extras.ics.status : extras.cal?.error || '');
