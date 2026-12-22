@@ -1,0 +1,15 @@
+{
+  "name": "hive-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Lets Claude Code read and update Hive (documents, projects, tickets) with your own Hive sign-in.",
+  "type": "module",
+  "bin": { "hive-mcp": "hive-mcp.mjs" },
+  "scripts": { "start": "node hive-mcp.mjs" },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@supabase/supabase-js": "^2.121.0",
+    "zod": "^4.0.0"
+  }
+}

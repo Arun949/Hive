@@ -18,6 +18,7 @@ Hive is an all-in-one company app for employees: Notion-like pages and databases
   - `meetings.js`: meetings, video calls, reminders, repeating meetings and stand-ups.
   - `account.js`: the account button and window at the bottom left.
   - Others: `ai.js`, `comments.js`, `files.js`, `calsync.js`, `importer.js`, `templates.js`.
+- `mcp/hive-mcp.mjs`: MCP server for Claude Code (Node, its own package.json and node_modules; signs in with the user's Hive account through supabase-js). Writes must set `rev`/`baseRev`/`updatedAt` like the Store does. Keep its block types (`p`, `h1`-`h3`, `bullet`, `number`, `todo`, `quote`, `code`, `divider`) in step with `util.js`.
 - Everything is a "page" object: `{id, parentId, kind:'page'|'db', title, blocks, props, ...}`. Databases are pages with `kind:'db'` and `db.props` / `db.views`. Rows are child pages.
 - The CRM uses hidden pages marked `crm:'home'|'team'|'customers'|'projects'|'tickets'|'stats'`. Find CRM properties by their `key`, never by name.
 - The Meetings database is the page with `meetings:true`. Repeating meetings are rules in `db.series`. `fillSeries()` creates the next 14 days of meetings, with fixed ids `ms<seriesId><yyyymmdd>`.

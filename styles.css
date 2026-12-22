@@ -782,3 +782,4 @@ html.dark .viz-root { --series-1: #338ced; --series-2: #e76624; --grid: rgba(255
 .ws-titles { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.2; }
 .ws-co { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .signin-co { color: var(--muted); margin: -6px 0 14px; }
+.cc-cmd { background: var(--bg-soft); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; font-size: 12.5px; white-space: pre-wrap; word-break: break-all; }

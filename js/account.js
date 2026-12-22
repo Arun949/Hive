@@ -140,5 +140,21 @@ function connections(app) {
     }, 'email');
     row('✨', 'AI assistant (Claude)', 'Ask, summarise and write inside pages.', true, null, null, 'ai');
   }
+  const cc = row('⌨️', 'Claude Code', 'Let Claude Code read and update your documents and tickets.', null, 'Set up', () => claudeCodeSetup(app), 'claudecode');
+  cc.className = 'conn-st wait'; cc.textContent = 'On your computer';
   return h('div', {}, h('h3', {}, 'Connected services'), list);
+}
+
+// How to connect Claude Code to Hive (mcp/hive-mcp.mjs runs on the person's own computer).
+function claudeCodeSetup(app) {
+  const mail = email(app) || 'you@company.com';
+  const cmd = `git clone https://github.com/Arun949/Hive.git && cd Hive/mcp && npm install
+claude mcp add hive --scope user -e HIVE_EMAIL=${mail} -e HIVE_PASSWORD='your Hive password' -- node "$(pwd)/hive-mcp.mjs"`;
+  const pre = h('pre', { class: 'cc-cmd' }, cmd);
+  modal('Connect Claude Code', h('div', {},
+    h('p', {}, 'Claude Code can then search and write Hive documents, list your projects, and create or update tickets (status, comments, time spent), with your own sign-in and permissions.'),
+    h('p', {}, h('b', {}, '1. '), 'In a terminal on your computer (needs Node.js 20+ and Claude Code):'), pre,
+    h('div', { class: 'btn-row' }, h('button', { class: 'btn', onclick: () => navigator.clipboard.writeText(cmd).then(() => toast('Copied')) }, 'Copy commands')),
+    h('p', {}, h('b', {}, '2. '), 'Restart Claude Code and ask: “Show my open Hive tickets”.'),
+    h('p', { class: 'muted-note' }, 'Your password stays in your local Claude Code settings. Never paste it in a chat or commit it.')));
 }
