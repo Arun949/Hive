@@ -5,7 +5,7 @@
 import { chromium } from 'playwright';
 import fs from 'node:fs';
 
-const SITE = process.env.HIVE_URL || 'https://arunkumaraluru.dev/Hive/';
+const SITE = process.env.HIVE_URL || 'https://hive.arsaflex.com/';
 const EMAIL = process.env.HIVE_TEST_EMAIL, PASS = process.env.HIVE_TEST_PASSWORD;
 const OUT = 'shots'; fs.mkdirSync(OUT, { recursive: true });
 const results = []; const errors = [];

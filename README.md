@@ -1,6 +1,6 @@
 # 🐝 Hive
 
-A team workspace for pages, notes, and databases. It runs as a static site (GitHub Pages), and it keeps the team's data in a free Supabase project so everyone sees the same pages.
+A team workspace for pages, notes, and databases. It runs as a static site on GitLab Pages (https://hive.arsaflex.com), and it keeps the team's data in a free Supabase project so everyone sees the same pages.
 
 ## What's in this version
 
@@ -37,11 +37,12 @@ A team workspace for pages, notes, and databases. It runs as a static site (GitH
 
 ## Set up (about 15 minutes, once)
 
-### 1. Turn on GitHub Pages
+### 1. Publish the site with GitLab Pages
 
-1. Push these files to the `main` branch of the repository.
-2. On GitHub: **Settings → Pages → Build and deployment → Source: Deploy from a branch**, branch **main**, folder **/ (root)**, then **Save**.
-3. After a minute the site is at `https://<your-user>.github.io/<repo>/` (for this repo: `https://arun949.github.io/Hive/`).
+1. Push these files to the `main` branch of the GitLab project. The pipeline in `.gitlab-ci.yml` publishes the site and tests it.
+2. In **Settings → General → Visibility, project features, permissions**, set **Pages** to **Everyone**. The code stays private, and Hive has its own sign-in.
+3. **Deploy → Pages** shows the address. To use your own domain, select **Add domain** there and add the DNS records it shows (this project uses `https://hive.arsaflex.com`).
+4. For the live test, add `HIVE_TEST_EMAIL` and `HIVE_TEST_PASSWORD` (a test user) in **Settings → CI/CD → Variables**.
 
 At this point Hive works, but each person's pages stay in their own browser. Do step 2 to share.
 
@@ -50,7 +51,7 @@ At this point Hive works, but each person's pages stay in their own browser. Do 
 1. Sign up at [supabase.com](https://supabase.com) and create a **New project** (pick the EU / Paris or Frankfurt region). Keep the database password somewhere safe.
 2. Open **SQL Editor → New query**, paste everything from [`supabase/schema.sql`](supabase/schema.sql), and click **Run**.
 3. **Authentication → Sign In / Providers**: keep **Email** on and turn **off** "Allow new users to sign up". Only people you invite can get in.
-4. **Authentication → URL Configuration**: set **Site URL** to your GitHub Pages address from step 1.
+4. **Authentication → URL Configuration**: set **Site URL** to your site address from step 1.
 5. **Project Settings → API**: copy the **Project URL** and the **anon public** key.
 6. Edit [`config.js`](config.js) in this repo, paste both values, and commit:
 
@@ -107,7 +108,7 @@ supabase/schema.sql database table and access rules
 vendor/             bundled JSZip and supabase-js (no CDN needed)
 ```
 
-No build step: edit a file, commit, and GitHub Pages serves the new version.
+No build step: edit a file, commit, and GitLab Pages serves the new version.
 
 ## Image storage (Cloudflare R2, optional)
 
@@ -119,7 +120,7 @@ and pages only keep a link. Images load lazily.
 2. Under **Workers & Pages**, create a Worker named `hive-files`, choose **Edit code**, paste `cloudflare/worker.js`, and deploy it.
 3. In the Worker's **Settings**:
    - **Bindings**: add an R2 bucket binding with variable name `BUCKET` and bucket `hive-files`.
-   - **Variables**: add `SUPABASE_URL` and `SUPABASE_KEY` (same values as `config.js`), plus `ALLOWED_ORIGINS` = `https://arunkumaraluru.dev`.
+   - **Variables**: add `SUPABASE_URL` and `SUPABASE_KEY` (same values as `config.js`), plus `ALLOWED_ORIGINS` = `https://hive.arsaflex.com` (separate several addresses with commas).
 4. Add `filesUrl: 'https://hive-files.<your-subdomain>.workers.dev'` to `config.js`.
 5. In Hive, open **Settings → Image storage → Move older images to file storage**.
 
@@ -137,7 +138,7 @@ Add these in the Worker's **Settings → Variables and Secrets** (use *Secret* f
 | `SUPABASE_SERVICE_KEY` | Supabase → Project Settings → API keys → secret key. Lets the Worker read pages for backups and emails. |
 | `CAL_TOKEN` | Any long random text. Forms the private calendar feed link. |
 | `BREVO_API_KEY`, `MAIL_FROM` | Free Brevo account (300 emails/day) and a sender address you verified there. |
-| `SITE_URL` | `https://arunkumaraluru.dev/Hive/` |
+| `SITE_URL` | `https://hive.arsaflex.com/` |
 | `TIMEZONE` | `Europe/Paris` |
 | `ANTHROPIC_API_KEY` | API key from console.anthropic.com. Turns on the AI assistant (Claude Opus 5.5, with Anthropic's automatic fallback model if a request is declined). |
 
