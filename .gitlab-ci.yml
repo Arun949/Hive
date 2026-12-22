@@ -7,7 +7,6 @@
 #
 # Settings > CI/CD > Variables:
 #   HIVE_TEST_EMAIL, HIVE_TEST_PASSWORD  the test user (masked and protected)
-#   HIVE_URL                             only with a custom domain, e.g. https://hive.example.com/
 # Settings > General > Visibility: set Pages to "Everyone", or visitors must sign in to GitLab first.
 
 stages: [deploy, test]
@@ -17,6 +16,8 @@ workflow:
     - if: $CI_COMMIT_BRANCH == "main"
 
 variables:
+  # The address that live-test checks.
+  HIVE_URL: https://hive.arsaflex.com/
   NODE_IMAGE: node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
   # Keep the version the same as "playwright" in tests/live/package.json.
   PLAYWRIGHT_IMAGE: mcr.microsoft.com/playwright:v1.49.1-noble@sha256:70e367e0cbf60340a5b5fd562f6247a34eb3196efab9f88a3dd56482d9fe09d2
@@ -35,7 +36,7 @@ pages:
     expire_in: 1 week
   environment:
     name: production
-    url: $CI_PAGES_URL
+    url: https://hive.arsaflex.com
   rules:
     - if: $CI_PIPELINE_SOURCE == "push"
       changes: [index.html, styles.css, config.js, sw.js, manifest.webmanifest, js/**/*, assets/**/*, vendor/**/*, .gitlab-ci.yml]
@@ -47,8 +48,6 @@ live-test:
   timeout: 15 minutes
   resource_group: live-test
   script:
-    - export HIVE_URL="${HIVE_URL:-$CI_PAGES_URL}"
-    - export HIVE_URL="${HIVE_URL%/}/"
     - |
       if [ "$CI_PIPELINE_SOURCE" != "schedule" ]; then
         for i in $(seq 1 30); do

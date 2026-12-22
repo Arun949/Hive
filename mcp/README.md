@@ -6,10 +6,11 @@ It signs in with **your own Hive account**, so it can do exactly what you can do
 
 ## Set up (once, on your computer)
 
-You need Node.js 20 or newer and a clone of this repository.
+You need Node.js 20 or newer and access to the Hive project on GitLab.
 
 ```bash
-cd Hive/mcp
+git clone https://gitlab.com/arsa-energy-group/hive.git
+cd hive/mcp
 npm install
 node hive-mcp.mjs --check        # with HIVE_EMAIL and HIVE_PASSWORD set: prints what it can see
 claude mcp add hive --scope user \

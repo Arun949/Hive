@@ -148,7 +148,7 @@ function connections(app) {
 // How to connect Claude Code to Hive (mcp/hive-mcp.mjs runs on the person's own computer).
 function claudeCodeSetup(app) {
   const mail = email(app) || 'you@company.com';
-  const cmd = `git clone https://github.com/Arun949/Hive.git && cd Hive/mcp && npm install
+  const cmd = `git clone https://gitlab.com/arsa-energy-group/hive.git && cd hive/mcp && npm install
 claude mcp add hive --scope user -e HIVE_EMAIL=${mail} -e HIVE_PASSWORD='your Hive password' -- node "$(pwd)/hive-mcp.mjs"`;
   const pre = h('pre', { class: 'cc-cmd' }, cmd);
   modal('Connect Claude Code', h('div', {},

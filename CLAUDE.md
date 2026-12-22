@@ -1,6 +1,6 @@
 # Hive: notes for Claude Code
 
-Hive is an all-in-one company app for employees: Notion-like pages and databases, a CRM (projects, customers, tickets, team), stats, meetings with daily stand-ups, and an account area. It is a static site on GitHub Pages (https://arunkumaraluru.dev/Hive/). Shared data lives in Supabase. Files live in Cloudflare R2 through a Worker.
+Hive is an all-in-one company app for employees: Notion-like pages and databases, a CRM (projects, customers, tickets, team), stats, meetings with daily stand-ups, and an account area. It is a static site on GitLab Pages (https://hive.arsaflex.com), and the code is in the private GitLab project gitlab.com/arsa-energy-group/hive. The old GitHub repo and its site (https://arunkumaraluru.dev/Hive/) are no longer the source. Shared data lives in Supabase. Files live in Cloudflare R2 through a Worker.
 
 ## Stack and layout
 
@@ -33,13 +33,13 @@ Hive is an all-in-one company app for employees: Notion-like pages and databases
 ## Run and test
 
 - Local: `python3 -m http.server 8000`, then open http://localhost:8000. With no sign-in it runs in browser-only mode.
-- Live check: the "Live site test" workflow (`.github/workflows/live-test.yml`, `tests/live/live.mjs`, Playwright) runs after each push to main, every day, and on demand. It signs in as a test user (GitHub secrets HIVE_TEST_EMAIL and HIVE_TEST_PASSWORD) and runs 24 checks. It deliberately doesn't open the CRM, because the test user would become Admin.
-- Pushing to `main` deploys through GitHub Pages in about 2 minutes.
+- Live check: the `live-test` job (`.gitlab-ci.yml`, `tests/live/live.mjs`, Playwright) runs after each publish from main, on a pipeline schedule, and on demand. It uses the group's runners on the team's Macs, so one must be on. It signs in as a test user (GitLab CI/CD variables HIVE_TEST_EMAIL and HIVE_TEST_PASSWORD) and runs 24 checks. It deliberately doesn't open the CRM, because the test user would become Admin.
+- Pushing to `main` publishes through the `pages` job, which copies only the site files. Add new top-level site files to its list.
 
 ## Rules
 
 - Never commit secrets: no keys, tokens or passwords. Only the Supabase URL and publishable key in `config.js` are public by design.
 - Worker secrets (SUPABASE_SERVICE_KEY, BREVO_API_KEY, ANTHROPIC_API_KEY, CAL_TOKEN, ...) live only in Cloudflare. `cloudflare/worker.js` changes must be pasted into the Cloudflare dashboard (worker "hive-files") by the owner.
 - Database changes go in a new `supabase/upgrade-N.sql` that the owner runs in the Supabase SQL editor.
-- Keep private startup documents (Strategy / Operations imports) out of this public repo.
+- Keep private startup documents (Strategy / Operations imports) out of this repo.
 - Update the README's feature list when you add a feature.

@@ -11,4 +11,4 @@ bucket_name = "hive-files"
 [vars]
 SUPABASE_URL = "https://tdspigpkonterjwxiwum.supabase.co"
 SUPABASE_KEY = "sb_publishable_JnVn0GsETQmDLEXnk8SNxA_J-7ZXtAo"
-ALLOWED_ORIGINS = "https://arunkumaraluru.dev"
+ALLOWED_ORIGINS = "https://hive.arsaflex.com,https://hive-72f5bf.gitlab.io,https://arunkumaraluru.dev"
