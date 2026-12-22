@@ -5,6 +5,7 @@ import { Editor, imageFileToSrc } from './editor.js';
 import { filesEnabled, moveImagesToStorage, workerFetch } from './files.js';
 import { Comments } from './comments.js';
 import { AI } from './ai.js';
+import { crm, crmHome, recordPanel, renderCrmPane, inCrm, onEdit as crmOnEdit } from './crm.js';
 import { templateChooser, isBlank } from './templates.js';
 import { getIcalUrl, setIcalUrl, loadExternal } from './calsync.js';
 import { DatabaseView, displayText, useStore } from './database.js';
@@ -246,7 +247,7 @@ class App {
   }
   onLocalEdit(id) {
     const p = this.store.get(id);
-    if (p) { p.updatedBy = this.store.userName || ''; }
+    if (p) { p.updatedBy = this.store.userName || ''; crmOnEdit(this, id); }
     if (p && !isBlank(p)) document.querySelector('.tpl-chooser')?.remove();
     $('updatedAt').textContent = 'Edited just now';
   }
@@ -265,6 +266,7 @@ class App {
     $('openCalendar').onclick = () => this.openCalendar();
     $('addReminder').onclick = () => reminderDialog(this);
     $('tabPages').onclick = () => this.setTab('pages');
+    $('tabCrm').onclick = () => { this.setTab('crm'); if (!inCrm(this, this.store.get(this.current))) this.go(crm(this, true).home.id); };
     $('tabMeetings').onclick = () => { this.setTab('meetings'); if (!isMeeting(this, this.store.get(this.current)) && !this.store.get(this.current)?.meetings) this.go(meetingsDb(this).id); };
     $('startMeeting').onclick = () => startInstant(this);
     $('scheduleMeeting').onclick = () => scheduleDialog(this);
@@ -326,13 +328,15 @@ class App {
     this.tab = tab;
     $('panePages').classList.toggle('hidden', tab !== 'pages');
     $('paneMeetings').classList.toggle('hidden', tab !== 'meetings');
+    $('paneCrm').classList.toggle('hidden', tab !== 'crm');
+    $('tabCrm').classList.toggle('on', tab === 'crm');
     $('tabPages').classList.toggle('on', tab === 'pages');
     $('tabMeetings').classList.toggle('on', tab === 'meetings');
   }
   renderSidebar() {
     const tree = $('pageTree');
     tree.innerHTML = '';
-    const allRoots = this.store.children(null).filter((p) => !p.meetings && !p.template);
+    const allRoots = this.store.children(null).filter((p) => !p.meetings && !p.template && !p.crm);
     const privRoots = allRoots.filter((p) => p.private);
     const roots = allRoots.filter((p) => !p.private);
     $('privSection').classList.toggle('hidden', !privRoots.length);
@@ -347,7 +351,8 @@ class App {
     localStorage.setItem('hive:expanded', JSON.stringify([...this.expanded]));
     setTimeout(() => { this.renderPresence?.(); this.renderInboxBadge(); }, 0);
     const cur = this.store.get(this.current);
-    this.setTab(cur && (cur.meetings || isMeeting(this, cur)) ? 'meetings' : (this.tab === 'meetings' && !cur ? 'meetings' : (cur ? 'pages' : this.tab || 'pages')));
+    this.setTab(cur && (cur.meetings || isMeeting(this, cur)) ? 'meetings' : cur && inCrm(this, cur) ? 'crm' : (this.tab === 'meetings' && !cur ? 'meetings' : (cur ? 'pages' : this.tab || 'pages')));
+    renderCrmPane(this, $('paneCrm'));
     const up = upcoming(this, 6);
     $('upList').innerHTML = '';
     if (!up.length) $('upList').append(h('div', { class: 'tree-empty' }, 'Nothing scheduled'));
@@ -488,6 +493,7 @@ class App {
     this.dbView = null;
 
     if (p.meetings) page.append(this.meetingsHome());
+    if (p.crm === 'home') { page.append(crmHome(this)); c.scrollTop = scroll; return; }
     if (p.kind === 'db') {
       const holder = h('div');
       page.append(holder);
@@ -495,6 +501,7 @@ class App {
     } else {
       if (isMeeting(this, p)) page.append(isReminder(this, p) ? reminderCard(this, p) : meetingCard(this, p));
       if (this.store.isRow(p)) page.append(this.rowProps(p));
+      const panel = recordPanel(this, p); if (panel) page.append(panel);
       if (p.template) page.append(h('div', { class: 'tpl-banner' }, '🧩 This page is a template. It shows up when someone starts a new page. ', h('button', { class: 'btn', onclick: () => { this.store.update(p.id, { template: false }); this.renderPage(); this.renderSidebar(); } }, 'Stop using as template')));
       if (isBlank(p) && !this.store.isRow(p)) page.append(templateChooser(this, p));
       const holder = h('div');

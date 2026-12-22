@@ -1,8 +1,8 @@
 // Hive service worker: lets Hive install as an app and open offline.
 // Network first (so updates show right away), cached copy when offline.
-const CACHE = 'hive-v6';
+const CACHE = 'hive-v7';
 const SHELL = ['./', 'index.html', 'styles.css', 'config.js', 'js/app.js', 'js/store.js', 'js/util.js', 'js/ui.js', 'js/editor.js', 'js/database.js',
-  'js/meetings.js', 'js/importer.js', 'js/files.js', 'js/comments.js', 'js/templates.js', 'js/calsync.js', 'js/ai.js', 'js/formula.js', 'vendor/supabase.js', 'assets/logo.svg', 'manifest.webmanifest'];
+  'js/meetings.js', 'js/importer.js', 'js/files.js', 'js/comments.js', 'js/templates.js', 'js/calsync.js', 'js/ai.js', 'js/formula.js', 'js/crm.js', 'vendor/supabase.js', 'assets/logo.svg', 'manifest.webmanifest'];
 
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).catch(() => {})); self.skipWaiting(); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k))))); self.clients.claim(); });

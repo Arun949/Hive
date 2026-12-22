@@ -155,11 +155,12 @@ export function setRelation(row, prop, ids) {
 
 /* ---------- Database view ---------- */
 export class DatabaseView {
-  constructor(root, dbPage, app, { inline = false } = {}) {
-    this.root = root; this.page = dbPage; this.app = app; this.store = app.store; this.inline = inline;
+  // scope: { prop, id } shows only rows linked to one record (e.g. the tickets of one project) and links new rows to it.
+  constructor(root, dbPage, app, { inline = false, scope = null, viewType = null } = {}) {
+    this.root = root; this.page = dbPage; this.app = app; this.store = app.store; this.inline = inline || !!scope; this.scope = scope;
     useStore(app.store);
     this.q = '';
-    const want = dbPage.meetings && (app.wantView || 'table'); app.wantView = null;
+    const want = viewType || (dbPage.meetings && (app.wantView || 'table')); if (!viewType) app.wantView = null;
     this.viewId = (want && dbPage.db.views.find((v) => v.type === want)?.id) || dbPage.db.views[0]?.id;
     this.month = new Date(); this.month.setDate(1);
     this.render();
@@ -169,6 +170,7 @@ export class DatabaseView {
   saveDb(rerender = true) { this.store.touch(this.page.id, true); this.app.onLocalEdit(this.page.id); if (rerender) this.render(); }
   rows() {
     let rows = this.store.children(this.page.id);
+    if (this.scope) rows = rows.filter((r) => (r.props?.[this.scope.prop] || []).includes(this.scope.id));
     const v = this.view;
     (v.filters || []).forEach((f) => { rows = rows.filter((r) => matches(r, f, this.db)); });
     if (this.q) {
@@ -182,7 +184,8 @@ export class DatabaseView {
     return rows;
   }
   newRow(props = {}, open = false) {
-    const row = this.store.create({ parentId: this.page.id, props });
+    const row = this.store.create({ parentId: this.page.id, props, createdBy: this.store.userName || '' });
+    if (this.scope) { const sp = this.db.props.find((p) => p.id === this.scope.prop); if (sp) setRelation(row, sp, [this.scope.id]); }
     if (open) this.app.go(row.id, { focusTitle: true });
     else this.render(row.id);
     return row;

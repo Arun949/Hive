@@ -13,6 +13,7 @@ A team workspace for pages, notes, and databases. It runs as a static site (GitH
 - **Linked databases**: Relation properties link rows of two databases both ways (for example CRM contacts ↔ interviews). Rollups count, sum, average or show the latest date of linked rows. Formulas calculate from other properties, e.g. `if(prop("Interviews count") >= 2, "hot", "cold")` or `dateBetween(prop("Due"), today(), "days")`. Notion relation columns become relations when imported.
 - **Inline databases and columns**: type `/inline` to put a table, board or calendar right inside a page (or `/linked` to show an existing one), and `/2 columns` or `/3 columns` for side-by-side blocks. Any block's ⋮⋮ menu has *Put in columns*.
 - **File attachments**: `/file`, or drop or paste files on a page. PDF, Word, Excel, PowerPoint, OpenDocument, CSV, text, ZIP, audio and video up to 25 MB, stored in Cloudflare R2. PDFs preview inside the page.
+- **CRM** (🏢 tab): Projects, Customers, Tickets and Team as linked databases. Admins create projects and add members and customers; everyone creates tickets (To do, In progress, Waiting, Blocked, Cancelled, Done) with assignee, priority and due date. The first person to open the CRM becomes Admin; change roles in Team.
 - **Search** across titles, content and database values (Ctrl/⌘ K).
 - **Trash** with restore. **Duplicate**, **Move to**, **Export to Markdown**, **Print / PDF**.
 - **Import from Notion**: export a workspace or page as *Markdown & CSV* and drop the .zip into Import. Pages, sub-pages, databases and images come across.
