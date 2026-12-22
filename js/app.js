@@ -5,7 +5,7 @@ import { Editor, imageFileToSrc } from './editor.js';
 import { filesEnabled, moveImagesToStorage, workerFetch } from './files.js';
 import { Comments } from './comments.js';
 import { AI } from './ai.js';
-import { crm, crmHome, recordPanel, renderCrmPane, inCrm, onEdit as crmOnEdit } from './crm.js';
+import { crm, crmHome, crmStats, recordPanel, renderCrmPane, inCrm, onEdit as crmOnEdit } from './crm.js';
 import { templateChooser, isBlank } from './templates.js';
 import { getIcalUrl, setIcalUrl, loadExternal } from './calsync.js';
 import { DatabaseView, displayText, useStore } from './database.js';
@@ -494,6 +494,7 @@ class App {
 
     if (p.meetings) page.append(this.meetingsHome());
     if (p.crm === 'home') { page.append(crmHome(this)); c.scrollTop = scroll; return; }
+    if (p.crm === 'stats') { page.append(crmStats(this)); c.scrollTop = scroll; return; }
     if (p.kind === 'db') {
       const holder = h('div');
       page.append(holder);

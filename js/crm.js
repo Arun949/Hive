@@ -188,7 +188,8 @@ export function crmHome(app) {
     h('div', { class: 'crm-buttons' },
       h('button', { class: 'btn primary', onclick: () => newTicketDialog(app) }, '＋ New ticket'),
       admin ? h('button', { class: 'btn', onclick: () => newProjectDialog(app) }, '＋ New project') : null,
-      admin ? h('button', { class: 'btn', onclick: () => quickAdd(app, c.customers, 'Customer') }, '＋ New customer') : null)));
+      admin ? h('button', { class: 'btn', onclick: () => quickAdd(app, c.customers, 'Customer') }, '＋ New customer') : null,
+      h('button', { class: 'btn', onclick: () => app.go(statsPage(app).id) }, '📊 Stats'))));
   // counters
   const count = (k) => allT.filter((t) => optKey(t, st) === k).length;
   box.append(h('div', { class: 'crm-stats' }, ...[['My open tickets', mine.length, 'blue'], ['In progress', count('progress'), 'blue'], ['Waiting', count('waiting'), 'yellow'], ['Blocked', count('blocked'), 'red'], ['Done', count('done'), 'green']]
@@ -259,6 +260,7 @@ export function renderCrmPane(app, el) {
   el.append(
     h('button', { class: 'sb-item', id: 'openCrm', onclick: () => app.go(crm(app, true).home.id) }, h('span', {}, '🏢'), ' CRM home'),
     h('button', { class: 'sb-item', onclick: () => newTicketDialog(app) }, h('span', {}, '🎫'), ' New ticket'),
+    h('button', { class: 'sb-item', onclick: () => app.go(statsPage(app).id) }, h('span', {}, '📊'), ' Stats'),
     ...(admin ? [h('button', { class: 'sb-item', onclick: () => newProjectDialog(app) }, h('span', {}, '📁'), ' New project')] : []));
   if (!c) return;
   const meRow = me(app, c);
@@ -277,3 +279,119 @@ export function renderCrmPane(app, el) {
 }
 export const inCrm = (app, p) => !!p && (p.crm || !!crmDbOf(app, p));
 export { displayText };
+
+/* ---------- stats ---------- */
+const DAY = 864e5;
+export function statsPage(app) {
+  const c = crm(app, true);
+  let p = app.store.children(c.home.id).find((x) => x.crm === 'stats');
+  if (!p) p = app.store.create({ parentId: c.home.id, title: 'Stats', icon: '📊', crm: 'stats', fullWidth: true });
+  return p;
+}
+const fmtDur = (ms) => { if (!ms && ms !== 0) return '–'; const h2 = ms / 36e5; return h2 < 1 ? Math.max(1, Math.round(ms / 6e4)) + ' min' : h2 < 48 ? Math.round(h2) + ' h' : (h2 / 24).toFixed(1) + ' d'; };
+
+export function crmStats(app) {
+  const c = crm(app, true); ensureMe(app);
+  const admin = isAdmin(app), meRow = me(app, c);
+  const box = h('div', { class: 'crm-home crm-statspage' });
+  const period = app.prefs.statsPeriod ?? 30;
+  const since = period ? Date.now() - period * DAY : 0;
+  const ctl = h('div', { class: 'crm-period' }, ...[[7, '7 days'], [30, '30 days'], [90, '90 days'], [0, 'All time']].map(([d, l]) =>
+    h('button', { class: 'view-tab' + (period === d ? ' active' : ''), onclick: () => { app.prefs.statsPeriod = d; app.savePrefs(); app.renderPage(); } }, l)));
+  box.append(h('div', { class: 'crm-top' }, h('div', { class: 'crm-hello' }, admin ? 'Company stats' : 'My stats'), ctl));
+
+  const T = (k) => prop(c.tickets, k);
+  const st = T('status'), due = T('due');
+  const team = rows(app, c.team), emailOf = (r) => String(r.props?.[prop(c.team, 'email')?.id] || '').toLowerCase();
+  let tickets = rows(app, c.tickets);
+  if (!admin) { // employees see their own projects' tickets
+    const mine = new Set(rows(app, c.projects).filter((p) => linked(p, prop(c.projects, 'members')).includes(meRow?.id)).map((p) => p.id));
+    tickets = tickets.filter((t) => linked(t, T('project')).some((id) => mine.has(id)) || linked(t, T('assignee')).includes(meRow?.id));
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  const k = (t) => optKey(t, st);
+  const created = tickets.filter((t) => (t.createdAt || 0) >= since);
+  const resolved = tickets.filter((t) => t.resolvedAt && t.resolvedAt >= since);
+  const open = tickets.filter((t) => OPEN(k(t)));
+  const overdue = open.filter((t) => t.props?.[due?.id] && t.props[due.id] < today);
+  const avg = (list) => (list.length ? list.reduce((s, t) => s + (t.resolvedAt - t.createdAt), 0) / list.length : null);
+  box.append(h('div', { class: 'crm-stats' }, ...[
+    ['Created', created.length], ['Resolved', resolved.length], ['Open now', open.length],
+    ['Blocked now', open.filter((t) => k(t) === 'blocked').length], ['Overdue', overdue.length], ['Avg. time to resolve', fmtDur(avg(resolved))],
+  ].map(([l, n]) => h('div', { class: 'crm-stat' }, h('b', {}, String(n)), h('span', {}, l)))));
+
+  box.append(weeklyChart(tickets));
+
+  const table = (title, head, data, empty) => {
+    const s = h('div', { class: 'crm-section' }, h('h3', {}, title));
+    if (!data.length) { s.append(h('div', { class: 'muted-note' }, empty)); return s; }
+    s.append(h('div', { class: 'tblk-wrap' }, h('table', { class: 'crm-table' },
+      h('thead', {}, h('tr', {}, ...head.map((x, i) => h('th', { class: i ? 'num' : '' }, x)))),
+      h('tbody', {}, ...data.map((r) => h('tr', {}, ...r.map((x, i) => h('td', { class: i ? 'num' : '' }, typeof x === 'number' ? String(x) : x))))))));
+    return s;
+  };
+  // per employee
+  const people = admin ? team : team.filter((r) => r.id === meRow?.id);
+  box.append(table('👥 By employee', ['Employee', 'Created', 'Resolved', 'Open', 'Blocked', 'Overdue', 'Avg. resolve'],
+    people.map((r) => {
+      const em = emailOf(r);
+      const asg = tickets.filter((t) => linked(t, T('assignee')).includes(r.id));
+      const res = resolved.filter((t) => linked(t, T('assignee')).includes(r.id) || (em && String(t.resolvedBy || '').toLowerCase() === em && !linked(t, T('assignee')).length));
+      return [chip(r, '👤'), created.filter((t) => em && String(t.createdBy || '').toLowerCase() === em).length, res.length, asg.filter((t) => OPEN(k(t))).length,
+        asg.filter((t) => k(t) === 'blocked').length, asg.filter((t) => overdue.includes(t)).length, fmtDur(avg(res))];
+    }).sort((a, b) => b[2] - a[2]), 'No team members yet.'));
+  // per customer
+  box.append(table('🤝 By customer', ['Customer', 'Tickets', 'Open', 'Blocked', 'Resolved', 'Projects'],
+    rows(app, c.customers).map((r) => {
+      const ts = tickets.filter((t) => linked(t, T('customer')).includes(r.id));
+      if (!admin && !ts.length) return null;
+      return [chip(r, '🤝'), ts.filter((t) => (t.createdAt || 0) >= since).length, ts.filter((t) => OPEN(k(t))).length, ts.filter((t) => k(t) === 'blocked').length,
+        resolved.filter((t) => ts.includes(t)).length, linked(r, prop(c.customers, 'projects')).length];
+    }).filter(Boolean).sort((a, b) => b[2] - a[2]), 'No customers yet.'));
+  // per project
+  const projs = rows(app, c.projects).filter((p) => admin || linked(p, prop(c.projects, 'members')).includes(meRow?.id));
+  box.append(table('📁 By project', ['Project', 'Progress', 'Open', 'Blocked', 'Overdue', 'Members'],
+    projs.map((p) => {
+      const ts = tickets.filter((t) => linked(t, T('project')).includes(p.id));
+      const live = ts.filter((t) => k(t) !== 'cancelled'), done = live.filter((t) => k(t) === 'done');
+      return [chip(p, '📁'), live.length ? Math.round((done.length / live.length) * 100) + '%' : '–', ts.filter((t) => OPEN(k(t))).length,
+        ts.filter((t) => k(t) === 'blocked').length, ts.filter((t) => overdue.includes(t)).length, linked(p, prop(c.projects, 'members')).length];
+    }), 'No projects yet.'));
+  return box;
+}
+
+// Tickets created vs resolved per week, last 8 weeks (grouped bars, with hover and a table view).
+function weeklyChart(tickets) {
+  const weeks = [];
+  const start = new Date(); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() - ((start.getDay() + 6) % 7)); // Monday
+  for (let i = 7; i >= 0; i--) { const a = new Date(start.getTime() - i * 7 * DAY); weeks.push({ a: +a, b: +a + 7 * DAY, label: a.toLocaleDateString([], { day: 'numeric', month: 'short' }) }); }
+  weeks.forEach((w) => { w.created = tickets.filter((t) => t.createdAt >= w.a && t.createdAt < w.b).length; w.resolved = tickets.filter((t) => t.resolvedAt >= w.a && t.resolvedAt < w.b).length; });
+  const max = Math.max(1, ...weeks.flatMap((w) => [w.created, w.resolved]));
+  const W = 640, H = 200, padL = 28, padB = 26, padT = 10, gw = (W - padL) / weeks.length, bw = Math.min(18, gw / 3);
+  const y = (v) => H - padB - (v / max) * (H - padB - padT);
+  const ticks = [...new Set([0, Math.ceil(max / 2), max])];
+  const NS = 'http://www.w3.org/2000/svg';
+  const el = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
+  const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, class: 'crm-chart', role: 'img', 'aria-label': 'Tickets created and resolved per week' });
+  ticks.forEach((t) => { svg.append(el('line', { x1: padL, x2: W, y1: y(t), y2: y(t), class: 'grid' })); const tx = el('text', { x: padL - 6, y: y(t) + 4, 'text-anchor': 'end', class: 'axis' }); tx.textContent = t; svg.append(tx); });
+  const tip = h('div', { class: 'crm-tip hidden' });
+  // rounded top, square bottom on the baseline
+  const bar = (x, v, cls) => { const top = y(v), bot = H - padB, r = Math.min(4, (bot - top) / 2, bw / 2); return el('path', { class: cls, d: v ? `M${x},${bot} V${top + r} Q${x},${top} ${x + r},${top} H${x + bw - r} Q${x + bw},${top} ${x + bw},${top + r} V${bot} Z` : '' }); };
+  weeks.forEach((w, i) => {
+    const gx = padL + i * gw + gw / 2;
+    svg.append(bar(gx - bw - 1, w.created, 's1'), bar(gx + 1, w.resolved, 's2'));
+    const lb = el('text', { x: gx, y: H - 8, 'text-anchor': 'middle', class: 'axis' }); lb.textContent = w.label; svg.append(lb);
+    const hit = el('rect', { x: padL + i * gw, y: 0, width: gw, height: H - padB, class: 'hit' });
+    hit.addEventListener('mouseenter', (e) => { tip.innerHTML = `<b>Week of ${esc(w.label)}</b><br><i class="sw s1"></i> Created ${w.created}<br><i class="sw s2"></i> Resolved ${w.resolved}`; tip.classList.remove('hidden'); });
+    hit.addEventListener('mousemove', (e) => { const r = svg.getBoundingClientRect(); tip.style.left = (e.clientX - r.left + 12) + 'px'; tip.style.top = (e.clientY - r.top - 10) + 'px'; });
+    hit.addEventListener('mouseleave', () => tip.classList.add('hidden'));
+    svg.append(hit);
+  });
+  const tbl = h('table', { class: 'crm-table hidden' }, h('thead', {}, h('tr', {}, h('th', {}, 'Week of'), h('th', { class: 'num' }, 'Created'), h('th', { class: 'num' }, 'Resolved'))),
+    h('tbody', {}, ...weeks.map((w) => h('tr', {}, h('td', {}, w.label), h('td', { class: 'num' }, String(w.created)), h('td', { class: 'num' }, String(w.resolved))))));
+  const toggle = h('button', { class: 'btn small-btn', onclick: () => { tbl.classList.toggle('hidden'); toggle.textContent = tbl.classList.contains('hidden') ? 'Show table' : 'Hide table'; } }, 'Show table');
+  return h('div', { class: 'crm-section viz-root' },
+    h('div', { class: 'crm-chart-head' }, h('h3', {}, '📈 Tickets per week'),
+      h('div', { class: 'crm-legend' }, h('span', {}, h('i', { class: 'sw s1' }), 'Created'), h('span', {}, h('i', { class: 'sw s2' }), 'Resolved')), toggle),
+    h('div', { class: 'crm-chart-wrap' }, svg, tip), tbl);
+}

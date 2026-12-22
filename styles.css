@@ -534,3 +534,27 @@ a.file-name:hover { text-decoration: underline; }
 .crm-pick-list { display: flex; flex-wrap: wrap; gap: 6px 14px; max-height: 120px; overflow: auto; font-size: 14px; }
 .crm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 .sb-tabs .sb-tab { font-size: 12px; white-space: nowrap; padding-left: 4px; padding-right: 4px; }
+
+/* CRM stats (chart colours: validated default categorical slots 1-2) */
+.viz-root { --series-1: #257de0; --series-2: #f47230; --grid: rgba(0,0,0,.08); }
+html.dark .viz-root { --series-1: #338ced; --series-2: #e76624; --grid: rgba(255,255,255,.1); }
+.crm-period { display: flex; gap: 4px; }
+.crm-chart-head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.crm-chart-head h3 { margin: 0; }
+.crm-legend { display: flex; gap: 14px; font-size: 13px; color: var(--muted); flex: 1; }
+.crm-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; }
+.sw.s1 { background: var(--series-1); } .sw.s2 { background: var(--series-2); }
+.crm-chart-wrap { position: relative; margin-top: 8px; }
+.crm-chart { width: 100%; height: auto; max-height: 260px; display: block; }
+.crm-chart .grid { stroke: var(--grid); stroke-width: 1; }
+.crm-chart .axis { fill: var(--muted); font-size: 11px; }
+.crm-chart .s1 { fill: var(--series-1); } .crm-chart .s2 { fill: var(--series-2); }
+.crm-chart .hit { fill: transparent; }
+.crm-chart .hit:hover { fill: var(--grid); }
+.crm-tip { position: absolute; pointer-events: none; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 6px 9px; font-size: 12px; line-height: 1.5; box-shadow: 0 6px 18px rgba(0,0,0,.12); color: var(--text); white-space: nowrap; }
+.crm-table { width: 100%; border-collapse: collapse; font-size: 14px; margin-top: 6px; }
+.crm-table th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.crm-table td { padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.crm-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.small-btn { font-size: 12px; padding: 2px 8px; }
