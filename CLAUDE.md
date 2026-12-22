@@ -1,0 +1,41 @@
+# Hive: notes for Claude Code
+
+Hive is an all-in-one company app for employees: Notion-like pages and databases, a CRM (projects, customers, tickets, team), stats, meetings with daily stand-ups, and an account area. It is a static site on GitHub Pages (https://arunkumaraluru.dev/Hive/). Shared data lives in Supabase. Files live in Cloudflare R2 through a Worker.
+
+## Stack and layout
+
+- Plain HTML, CSS and ES modules. There's no build step and no framework. Vendored libraries are in `vendor/` (supabase-js, JSZip). Don't add a CDN or a bundler.
+- `index.html` loads `js/app.js?v=N` and `styles.css?v=N`. **Bump `v=N` in index.html and `CACHE = 'hive-vN'` in `sw.js` on every release**, or browsers keep the old files. Add any new js file to the SHELL list in `sw.js`.
+- **Never `import './app.js'` from another module.** index.html loads it with `?v=N`, so a plain import loads the app twice and freezes the page. Shared helpers go in `ui.js` or `util.js`.
+- Main modules:
+  - `store.js`: the Store, plus a LocalAdapter (IndexedDB, used when not signed in) and a SupabaseAdapter (team sync, three-way merge, revisions, presence).
+  - `app.js`: sidebar, routing, page rendering and settings.
+  - `editor.js`: the block editor (columns, inline databases, file blocks).
+  - `database.js`: views, relations, rollups and formulas (`formula.js`, no eval).
+  - `crm.js`: CRM and stats.
+  - `meetings.js`: meetings, video calls, reminders, repeating meetings and stand-ups.
+  - `account.js`: the account button and window at the bottom left.
+  - Others: `ai.js`, `comments.js`, `files.js`, `calsync.js`, `importer.js`, `templates.js`.
+- Everything is a "page" object: `{id, parentId, kind:'page'|'db', title, blocks, props, ...}`. Databases are pages with `kind:'db'` and `db.props` / `db.views`. Rows are child pages.
+- The CRM uses hidden pages marked `crm:'home'|'team'|'customers'|'projects'|'tickets'|'stats'`. Find CRM properties by their `key`, never by name.
+- The Meetings database is the page with `meetings:true`. Repeating meetings are rules in `db.series`. `fillSeries()` creates the next 14 days of meetings, with fixed ids `ms<seriesId><yyyymmdd>`.
+
+## Roles
+
+- The first person to open the CRM becomes Admin. Roles are set in the CRM Team table.
+- Only admins create projects and schedule meetings. An admin can let everyone schedule (`meetingsDb.scheduleBy = 'everyone'`).
+- Roles are enforced in the UI only. There's no Supabase RLS for them yet.
+
+## Run and test
+
+- Local: `python3 -m http.server 8000`, then open http://localhost:8000. With no sign-in it runs in browser-only mode.
+- Live check: the "Live site test" workflow (`.github/workflows/live-test.yml`, `tests/live/live.mjs`, Playwright) runs after each push to main, every day, and on demand. It signs in as a test user (GitHub secrets HIVE_TEST_EMAIL and HIVE_TEST_PASSWORD) and runs 24 checks. It deliberately doesn't open the CRM, because the test user would become Admin.
+- Pushing to `main` deploys through GitHub Pages in about 2 minutes.
+
+## Rules
+
+- Never commit secrets: no keys, tokens or passwords. Only the Supabase URL and publishable key in `config.js` are public by design.
+- Worker secrets (SUPABASE_SERVICE_KEY, BREVO_API_KEY, ANTHROPIC_API_KEY, CAL_TOKEN, ...) live only in Cloudflare. `cloudflare/worker.js` changes must be pasted into the Cloudflare dashboard (worker "hive-files") by the owner.
+- Database changes go in a new `supabase/upgrade-N.sql` that the owner runs in the Supabase SQL editor.
+- Keep private startup documents (Strategy / Operations imports) out of this public repo.
+- Update the README's feature list when you add a feature.
