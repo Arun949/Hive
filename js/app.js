@@ -1,5 +1,5 @@
 import { Store, LocalAdapter, SupabaseAdapter, uid, CLIENT_ID } from './store.js';
-import { h, esc, textOf, blocksToMd, timeAgo, safeUrl } from './util.js';
+import { h, esc, textOf, blocksToMd, timeAgo, safeUrl, allBlocks } from './util.js';
 import { menu, modal, closeModal, modalOpen, toast, emojiPicker, textPrompt, confirmBox } from './ui.js';
 import { Editor, imageFileToSrc } from './editor.js';
 import { filesEnabled, moveImagesToStorage, workerFetch } from './files.js';
@@ -201,7 +201,8 @@ class App {
     this.sbT = setTimeout(() => this.renderSidebar(), 50);
     if (ev.remote) {
       const cur = this.current && this.store.get(this.current);
-      const affects = !ev.id || ev.id === this.current || (cur && (cur.kind === 'db' || this.store.get(ev.id)?.parentId === this.current));
+      const par = this.store.get(ev.id)?.parentId;
+      const affects = !ev.id || ev.id === this.current || (cur && (cur.kind === 'db' || par === this.current || (par && this.store.get(par)?.kind === 'db' && this.store.get(par)?.parentId === this.current))); // incl. rows of a database shown inline
       if (ev.id === this.current && this.comments?.open && !document.getElementById('cmPanel')?.contains(document.activeElement)) this.comments.refresh();
       if (affects && ev.id === this.current && this.editor && cur && cur.kind !== 'db') {
         this.editor.remoteRefresh();
@@ -706,7 +707,7 @@ class App {
         const t = (p.title || '').toLowerCase();
         let score = t.includes(q) ? (t.startsWith(q) ? 3 : 2) : 0;
         let snip = '';
-        const texts = (p.blocks || []).map((b) => textOf(b.html || '') + ' ' + textOf(b.body || '') + ' ' + (b.rows || []).flat().map((c) => textOf(c)).join(' '));
+        const texts = allBlocks(p.blocks).map((b) => textOf(b.html || '') + ' ' + textOf(b.body || '') + ' ' + (b.rows || []).flat().map((c) => textOf(c)).join(' '));
         if (this.store.isRow(p)) { const db = this.store.get(p.parentId); texts.push(...db.db.props.map((pr) => displayText(p, pr))); }
         for (const tx of texts) {
           const i = tx.toLowerCase().indexOf(q);

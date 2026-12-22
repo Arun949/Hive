@@ -204,7 +204,7 @@ export class DatabaseView {
       h('button', { class: v.filters?.length ? 'on' : '', onclick: (e) => this.filterMenu(e.currentTarget) }, 'Filter' + (v.filters?.length ? ` (${v.filters.length})` : '')),
       h('button', { class: v.sort ? 'on' : '', onclick: (e) => this.sortMenu(e.currentTarget) }, 'Sort'),
       search,
-      h('button', { class: 'btn primary', onclick: () => this.newRow({}, true) }, 'New'));
+      h('button', { class: 'btn primary', onclick: () => this.newRow({}, !this.inline) }, 'New'));
     bar.append(tools);
     this.root.append(bar);
     if (v.filters?.length) {

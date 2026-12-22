@@ -467,3 +467,22 @@ td .cell.computed.num { text-align: right; font-variant-numeric: tabular-nums; }
 .formula-props .tag { border: 0; cursor: pointer; }
 .formula-preview { font-size: 13px; padding: 6px 8px; border-radius: 6px; background: var(--bg-soft, rgba(0,0,0,.04)); min-height: 18px; }
 .formula-preview.err { color: #b91c1c; background: rgba(239,68,68,.08); }
+
+/* Inline databases and columns */
+.block.b-dbview, .block.b-columns { align-items: flex-start; }
+.inline-db { flex: 1; min-width: 0; margin: 6px 0 10px; }
+.inline-db.missing { color: var(--muted); font-size: 14px; padding: 8px; border: 1px dashed var(--border); border-radius: 6px; }
+.inline-db-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.inline-db-ic { font-size: 18px; }
+.inline-db-title { font-size: 20px; font-weight: 700; outline: none; min-width: 40px; }
+.inline-db-title:empty::before { content: attr(data-ph); color: var(--muted); }
+.inline-db-head .icon-btn { opacity: 0; text-decoration: none; }
+.inline-db:hover .inline-db-head .icon-btn { opacity: .7; }
+.inline-db .db-bar { margin-top: 0; }
+.inline-db .db.inline { overflow-x: auto; }
+.cols { flex: 1; min-width: 0; display: grid; gap: 28px; }
+.col { min-width: 0; }
+.col .blocks { padding: 0; }
+.col .add-block-hint { display: none; }
+.col .handle { left: -40px; }
+@media (max-width: 760px) { .cols { grid-template-columns: 1fr !important; gap: 4px; } }

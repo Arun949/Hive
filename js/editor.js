@@ -2,6 +2,7 @@ import { uid } from './store.js';
 import { storeImage } from './files.js';
 import { h, esc, sanitize, textOf, safeUrl, mdToBlocks, colorNames, COLORS } from './util.js';
 import { menu, emojiPicker, textPrompt, toast } from './ui.js';
+import { DatabaseView } from './database.js';
 
 export const TYPES = {
   p: { label: 'Text', icon: 'Aa', ph: "Type '/' for commands", kw: 'paragraph plain' },
@@ -19,6 +20,10 @@ export const TYPES = {
   image: { label: 'Image', icon: '🖼', kw: 'picture photo upload' },
   table: { label: 'Table', icon: '▦', kw: 'grid rows columns simple table' },
 };
+const STRUCTURAL = new Set(['dbview', 'columns']);
+// events inside an inline database or a column belong to that part, not to this editor
+const ISOLATE = ['input', 'keydown', 'paste', 'click', 'dragstart', 'dragover', 'drop', 'dragend'];
+const isolate = (el) => { ISOLATE.forEach((t) => el.addEventListener(t, (e) => e.stopPropagation())); return el; };
 const TEXTUAL = new Set(['p', 'h1', 'h2', 'h3', 'bullet', 'number', 'todo', 'toggle', 'quote', 'callout', 'code']);
 const CONTINUES = new Set(['bullet', 'number', 'todo']);
 
@@ -131,7 +136,8 @@ export class Editor {
   // Redraw after a teammate's change without disturbing the block I'm typing in.
   remoteRefresh() {
     const act = document.activeElement;
-    const blk = act && this.wrap.contains(act) ? act.closest('.block') : null;
+    let blk = act && this.wrap.contains(act) ? act.closest('.block') : null;
+    while (blk && blk.parentElement !== this.wrap) blk = blk.parentElement?.closest('.block'); // the top-level block (e.g. the columns around it)
     const keepId = blk?.dataset.id, keepEl = keepId && this.el(keepId);
     const off = keepEl && act.isContentEditable ? caretOffset(act) : null;
     this.wrap.innerHTML = '';
@@ -151,7 +157,7 @@ export class Editor {
   }
 
   renderBlock(b, n) {
-    const t = TYPES[b.type] ? b.type : (b.type === 'page' ? 'page' : 'p');
+    const t = TYPES[b.type] || STRUCTURAL.has(b.type) ? b.type : (b.type === 'page' ? 'page' : 'p');
     const el = h('div', { class: `block b-${t}${b.checked ? ' checked' : ''}${b.open ? ' open' : ''}`, 'data-id': b.id });
     if (b.color && COLORS[b.color]) el.style.cssText = `background:${document.documentElement.classList.contains('dark') ? COLORS[b.color][1] : COLORS[b.color][0]};border-radius:4px`;
     const handle = h('div', { class: 'handle' },
@@ -190,9 +196,44 @@ export class Editor {
           h('span', {}, p ? (p.title || 'Untitled') + (p.trashed ? ' (in trash)' : '') : 'Missing page')));
         break;
       }
+      case 'dbview': el.append(this.renderInlineDb(b)); break;
+      case 'columns': el.append(this.renderColumns(b)); break;
       default: el.append(bc());
     }
     return el;
+  }
+
+  // A database shown inside the page (its rows live in the database, which is a child page)
+  renderInlineDb(b) {
+    const db = this.store.get(b.pageId);
+    if (!db || db.kind !== 'db' || this.store.isTrashed(db)) return h('div', { class: 'inline-db missing' }, db ? 'This database is in the trash.' : 'This database was deleted.');
+    const box = isolate(h('div', { class: 'inline-db' }));
+    const title = h('div', { class: 'inline-db-title', contenteditable: 'true', 'data-ph': 'Untitled database' });
+    title.textContent = db.title || '';
+    title.addEventListener('input', () => { db.title = title.textContent; this.store.touch(db.id, true); this.app.renderSidebar?.(); });
+    title.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); title.blur(); } });
+    const head = h('div', { class: 'inline-db-head' }, h('span', { class: 'inline-db-ic' }, db.icon || '▦'), title,
+      h('a', { class: 'icon-btn small', href: '#/' + db.id, title: 'Open as full page' }, '↗'));
+    const root = h('div', { class: 'db inline' });
+    box.append(head, root);
+    new DatabaseView(root, db, this.app, { inline: true });
+    return box;
+  }
+
+  // Side-by-side columns; each column is its own little editor over the column's blocks
+  renderColumns(b) {
+    if (!Array.isArray(b.cols) || !b.cols.length) b.cols = [[], []];
+    const row = isolate(h('div', { class: 'cols', style: `grid-template-columns:repeat(${b.cols.length}, minmax(0, 1fr))` }));
+    b.cols.forEach((col, i) => {
+      const cell = h('div', { class: 'col' });
+      row.append(cell);
+      const outer = this;
+      // look the column up each time, so edits land in the page's current blocks even after a teammate's change
+      const view = { id: this.page.id, get blocks() { const cb = outer.blocks.find((x) => x.id === b.id); if (cb && !cb.cols[i]) cb.cols[i] = []; return cb ? cb.cols[i] : col; } };
+      const ed = new Editor(cell, view, this.app);
+      ed.parent = this; ed.colOf = b; ed.colIndex = i;
+    });
+    return row;
   }
 
   renderTable(b) {
@@ -325,10 +366,12 @@ export class Editor {
     });
     w.addEventListener('dragend', () => { dragId = null; w.querySelectorAll('.drop-above,.drop-below').forEach((x) => x.classList.remove('drop-above', 'drop-below')); });
     // floating format bar on selection
-    document.addEventListener('selectionchange', () => {
+    const onSel = () => {
+      if (!this.wrap.isConnected) { document.removeEventListener('selectionchange', onSel); return; }
       clearTimeout(this.selT);
       this.selT = setTimeout(() => this.maybeFormatBar(), 180);
-    });
+    };
+    document.addEventListener('selectionchange', onSel);
   }
 
   blockOf(target) {
@@ -500,8 +543,13 @@ export class Editor {
     for (const [type, t] of Object.entries(TYPES)) items.push({ label: t.label, icon: t.icon, keywords: t.kw + ' ' + type, action: turn(type) });
     items.push({ heading: 'Pages & data' },
       { label: 'Page', icon: '📄', sub: 'Create a sub-page inside this page', keywords: 'subpage new', action: () => this.applySlash(b, 'newpage') },
-      { label: 'Database', icon: '▦', sub: 'Table, board, gallery or calendar', keywords: 'table board kanban calendar gallery db', action: () => this.applySlash(b, 'newdb') },
-      { label: 'Link to page', icon: '↗', sub: 'Link an existing page', keywords: 'mention reference', action: () => this.applySlash(b, 'link') });
+      { label: 'Database – inline', icon: '▦', sub: 'A table, board or calendar right here on this page', keywords: 'table board kanban calendar gallery db inline embed', action: () => this.applySlash(b, 'inlinedb') },
+      { label: 'Database – full page', icon: '🗂', sub: 'A new database as its own sub-page', keywords: 'table board kanban calendar gallery db', action: () => this.applySlash(b, 'newdb') },
+      { label: 'Linked view of database', icon: '↗▦', sub: 'Show an existing database here', keywords: 'linked embed existing database view db', action: () => this.applySlash(b, 'linkdb') },
+      { label: 'Link to page', icon: '↗', sub: 'Link an existing page', keywords: 'mention reference', action: () => this.applySlash(b, 'link') },
+      { heading: 'Layout' },
+      { label: '2 columns', icon: '◫', sub: 'Put blocks side by side', keywords: 'columns layout side grid', action: () => this.applySlash(b, 'cols2') },
+      { label: '3 columns', icon: '▥', sub: 'Three blocks side by side', keywords: 'columns layout side grid', action: () => this.applySlash(b, 'cols3') });
     return items;
   }
   openSlash(id, offset = 0) {
@@ -530,8 +578,10 @@ export class Editor {
     if (bc) {
       // strip "/query" from the block
       const text = bc.textContent;
+      const q = menu.filter || '';
       let end = offset + 1;
-      while (end < text.length && !/\s/.test(text[end])) end++;
+      if (q && text.slice(offset + 1, offset + 1 + q.length) === q) end += q.length; // the typed query, spaces included
+      else while (end < text.length && !/\s/.test(text[end])) end++;
       const r = document.createRange();
       const pos = (o) => {
         const walker = document.createTreeWalker(bc, NodeFilter.SHOW_TEXT);
@@ -544,6 +594,31 @@ export class Editor {
       b.html = cleanHtml(b.type === 'code' ? esc(bc.innerText) : bc.innerHTML);
     }
     const empty = !textOf(b.html).trim();
+    if (type === 'inlinedb' || type === 'linkdb' || type === 'cols2' || type === 'cols3') {
+      const put = (nb) => {
+        if (empty && b.type === 'p') { const i = this.idx(b.id); this.blocks.splice(i, 1, nb); }
+        else this.blocks.splice(this.idx(b.id) + 1, 0, nb);
+        if (this.idx(nb.id) === this.blocks.length - 1) this.blocks.push({ id: uid(), type: 'p', html: '' }); // room to keep typing below
+        this.save(); this.render();
+      };
+      if (type === 'cols2' || type === 'cols3') {
+        const n = type === 'cols2' ? 2 : 3;
+        put({ id: uid(), type: 'columns', html: '', cols: Array.from({ length: n }, () => [{ id: uid(), type: 'p', html: '' }]) });
+        return;
+      }
+      if (type === 'inlinedb') {
+        const db = this.store.create({ parentId: this.page.id, kind: 'db', title: '' });
+        put({ id: uid(), type: 'dbview', pageId: db.id, html: '' });
+        setTimeout(() => this.el(this.blocks.find((x) => x.pageId === db.id)?.id)?.querySelector('.inline-db-title')?.focus(), 50);
+        return;
+      }
+      const dbs = this.store.all().filter((p) => p.kind === 'db' && !this.store.isTrashed(p) && !p.template && !p.meetings);
+      const anchor = bc || this.el(b.id);
+      menu.open([...dbs.map((d) => ({ label: d.title || 'Untitled', icon: d.icon || '▦', action: () => put({ id: uid(), type: 'dbview', pageId: d.id, html: '' }) })),
+        ...this.store.all().filter((p) => p.meetings).map((d) => ({ label: d.title || 'Meetings', icon: '📅', action: () => put({ id: uid(), type: 'dbview', pageId: d.id, html: '' }) }))],
+      anchor, { input: 'Which database?', width: 300 });
+      return;
+    }
     if (type === 'newpage' || type === 'newdb' || type === 'link') {
       const place = (pageId) => {
         if (empty && b.type === 'p') { b.type = 'page'; b.pageId = pageId; b.html = ''; }
@@ -571,7 +646,19 @@ export class Editor {
 
   /* ---- block menu ---- */
   blockMenu(b, anchor) {
+    const target = (b.type === 'page' || b.type === 'dbview') && this.store.get(b.pageId);
+    const extra = [];
+    if (b.type === 'page' && target?.kind === 'db') extra.push({ label: 'Show database inline', icon: '▦', action: () => { b.type = 'dbview'; this.save(); this.render(); } });
+    if (b.type === 'dbview') extra.push({ label: 'Show as a page link', icon: '↗', action: () => { b.type = 'page'; this.save(); this.render(); } }, { label: 'Open as full page', icon: '⤢', action: () => this.app.go(b.pageId) });
+    if (b.type === 'columns') extra.push(
+      { label: 'Add a column', icon: '＋', action: () => { if (b.cols.length < 5) b.cols.push([{ id: uid(), type: 'p', html: '' }]); this.save(); this.render(); } },
+      { label: 'Remove last column', icon: '－', action: () => { if (b.cols.length > 1) { const last = b.cols.pop(); b.cols[b.cols.length - 1].push(...last.filter((x) => x.type !== 'p' || textOf(x.html).trim())); } this.save(); this.render(); } },
+      { label: 'Undo columns (stack blocks)', icon: '☰', action: () => this.unwrapColumns(b) });
+    if (this.colOf) extra.push({ label: 'Move to next column', icon: '→', action: () => this.moveToColumn(b, 1) }, { label: 'Move to previous column', icon: '←', action: () => this.moveToColumn(b, -1) });
+    if (!this.colOf && !STRUCTURAL.has(b.type)) extra.push({ label: 'Put in columns', icon: '◫', sub: 'This block on the left, an empty column on the right', action: () => {
+      const i = this.idx(b.id); this.blocks.splice(i, 1, { id: uid(), type: 'columns', html: '', cols: [[b], [{ id: uid(), type: 'p', html: '' }]] }); this.save(); this.render(); } });
     const items = [
+      ...extra, ...(extra.length ? [{ sep: true }] : []),
       { label: 'Comment', icon: '💬', action: () => this.app.comments?.openPanel(this.page.id, b.id) },
       { label: 'Delete', icon: '🗑', danger: true, action: () => { this.removeBlock(b.id); this.render(); } },
       { label: 'Duplicate', icon: '⧉', sub: 'Ctrl+D', action: () => this.duplicate(b) },
@@ -584,6 +671,20 @@ export class Editor {
       ...colorNames.map((c) => ({ label: c[0].toUpperCase() + c.slice(1), icon: h('span', { style: `display:block;width:16px;height:16px;border-radius:3px;background:${COLORS[c][0]}` }), keywords: 'color background', action: () => { b.color = c; this.save(); this.render(); } })),
     ];
     menu.open(items, anchor, { input: 'Search actions…' });
+  }
+  unwrapColumns(b) {
+    const i = this.idx(b.id);
+    const flat = b.cols.flat().filter((x) => x.type !== 'p' || textOf(x.html).trim());
+    this.blocks.splice(i, 1, ...(flat.length ? flat : [{ id: uid(), type: 'p', html: '' }]));
+    this.save(); this.render();
+  }
+  moveToColumn(b, d) {
+    const cols = this.colOf.cols, j = this.colIndex + d;
+    if (j < 0 || j >= cols.length) return toast(d > 0 ? 'This is the last column' : 'This is the first column');
+    this.removeBlock(b.id);
+    const dest = cols[j];
+    if (dest.length === 1 && dest[0].type === 'p' && !textOf(dest[0].html).trim()) dest.splice(0, 1, b); else dest.push(b);
+    this.save(); this.parent.render();
   }
   duplicate(b) {
     const copy = JSON.parse(JSON.stringify(b));
@@ -635,7 +736,7 @@ export class Editor {
     if (!s.rangeCount || s.isCollapsed || !this.wrap.isConnected) { bar.classList.add('hidden'); return; }
     const node = s.anchorNode?.nodeType === 1 ? s.anchorNode : s.anchorNode?.parentElement;
     const bc = node?.closest('.bc');
-    if (!bc || !this.wrap.contains(bc) || this.blockOf(bc).b?.type === 'code') { bar.classList.add('hidden'); return; }
+    if (!bc || bc.closest('.blocks') !== this.wrap || this.blockOf(bc).b?.type === 'code') { if (!bc || !this.wrap.contains(bc)) bar.classList.add('hidden'); return; }
     bar.innerHTML = '';
     const btn = (label, title, fn, style = '') => {
       const x = h('button', { class: 'icon-btn', title, style }, label);

@@ -200,11 +200,16 @@ export function blocksToMd(blocks, getTitle = () => '') {
       case 'toggle': return `<details>\n<summary>${md}</summary>\n\n${htmlToMd(b.body || '')}\n</details>`;
       case 'image': return `![${textOf(b.caption || '')}](${b.src && b.src.startsWith('data:') ? 'embedded-image' : b.src})`;
       case 'page': return `[${getTitle(b.pageId)}](#${b.pageId})`;
+      case 'dbview': return `[▦ ${getTitle(b.pageId)}](#${b.pageId})`;
+      case 'columns': return (b.cols || []).map((c) => blocksToMd(c, getTitle)).filter(Boolean).join('\n\n');
       case 'table': return (b.rows || []).map((r, i) => '| ' + r.map((c) => htmlToMd(c).replace(/\|/g, '\\|').replace(/\n/g, ' ')).join(' | ') + ' |' + (i === 0 ? '\n|' + r.map(() => ' --- |').join('') : '')).join('\n');
       default: return md;
     }
   }).join('\n\n');
 }
+
+// Every block on a page, including those inside columns.
+export const allBlocks = (blocks = []) => blocks.flatMap((b) => (b.type === 'columns' ? allBlocks((b.cols || []).flat()) : [b]));
 
 /* ---- CSV ---- */
 export function parseCsv(text) {

@@ -1,3 +1,4 @@
+import { allBlocks } from './util.js';
 // Image storage. If config.js has `filesUrl` (the Hive file Worker in front of Cloudflare R2),
 // images are uploaded there and pages only keep a link. Otherwise they stay inside the page.
 const cfg = () => window.HIVE_CONFIG || {};
@@ -57,7 +58,7 @@ export async function moveImagesToStorage(store, onProgress = () => {}) {
   const jobs = [];
   for (const p of store.all()) {
     if (typeof p.cover === 'string' && p.cover.startsWith('data:image/')) jobs.push({ p, get: () => p.cover, set: (u) => { p.cover = u; } });
-    for (const b of p.blocks || []) {
+    for (const b of allBlocks(p.blocks)) {
       if (b.type === 'image' && typeof b.src === 'string' && b.src.startsWith('data:image/')) jobs.push({ p, get: () => b.src, set: (u) => { b.src = u; } });
     }
   }

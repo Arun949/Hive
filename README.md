@@ -11,6 +11,7 @@ A team workspace for pages, notes, and databases. It runs as a static site (GitH
   - Drag blocks by the ⋮⋮ handle, which also opens turn-into, color, duplicate, and delete.
 - **Databases** with Table, Board, Gallery, List and Calendar views. Property types: text, number, select, multi-select, date, checkbox, URL, person, created time, last edited time. Filter, sort, search, hide properties per view. Every row opens as a full page.
 - **Linked databases**: Relation properties link rows of two databases both ways (for example CRM contacts ↔ interviews). Rollups count, sum, average or show the latest date of linked rows. Formulas calculate from other properties, e.g. `if(prop("Interviews count") >= 2, "hot", "cold")` or `dateBetween(prop("Due"), today(), "days")`. Notion relation columns become relations when imported.
+- **Inline databases and columns**: type `/inline` to put a table, board or calendar right inside a page (or `/linked` to show an existing one), and `/2 columns` or `/3 columns` for side-by-side blocks. Any block's ⋮⋮ menu has *Put in columns*.
 - **Search** across titles, content and database values (Ctrl/⌘ K).
 - **Trash** with restore. **Duplicate**, **Move to**, **Export to Markdown**, **Print / PDF**.
 - **Import from Notion**: export a workspace or page as *Markdown & CSV* and drop the .zip into Import. Pages, sub-pages, databases and images come across.
@@ -76,10 +77,10 @@ In Notion, open **Settings → Workspace → Export all workspace content** (or 
 
 Next candidates, roughly in order:
 
-1. Databases inside pages, and columns layout
-2. File attachments (PDF, docs) next to images in R2
-3. Guests and read-only sharing per page
-4. Synced blocks
+1. File attachments (PDF, docs) next to images in R2
+2. Guests and read-only sharing per page
+3. Synced blocks
+4. Drag blocks between columns
 5. Audit log and workspace analytics
 
 ## Project layout
