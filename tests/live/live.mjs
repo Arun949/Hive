@@ -117,7 +117,7 @@ try {
     await A.click('#aiBtn');
 
     // 3. Start a meeting
-    await A.click('#tabMeetings'); await A.click('#startMeeting');
+    await A.click('#tabMeetings'); await A.click('.app-actions button:has-text("Start a meeting now")');
     await A.waitForSelector('.call', { timeout: 15000 });
     meetingId = (await A.evaluate(() => location.hash)).replace('#/call/', '');
     await A.evaluate((id) => window.hive.store.update(id, { title: '[Automated test] ' + new Date().toISOString().slice(0, 16) }), meetingId);

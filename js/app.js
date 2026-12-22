@@ -7,11 +7,12 @@ import { Comments } from './comments.js';
 import { AI } from './ai.js';
 import { crm, isAdmin as isAdminUser, crmHome, crmStats, recordPanel, renderCrmPane, inCrm, onEdit as crmOnEdit } from './crm.js';
 import { templateChooser, isBlank } from './templates.js';
+import { appHead, panel, avatar, segmented, relDay } from './appui.js';
 import { initAccount, openAccount, displayName } from './account.js';
 import { getIcalUrl, setIcalUrl, loadExternal } from './calsync.js';
 import { DatabaseView, displayText, useStore } from './database.js';
 import { collectFiles, buildPages } from './importer.js';
-import { meetingsDb, isMeeting, meetingCard, scheduleDialog, startInstant, openCall, upcoming, reminderDialog, reminderCard, isReminder, ensureTypeProp, startReminderWatch, fillSeries, canSchedule, repeatLabel, stopSeries, attendeeNames } from './meetings.js';
+import { meetingsDb, isMeeting, meetingCard, scheduleDialog, startInstant, openCall, upcoming, reminderDialog, reminderCard, isReminder, ensureTypeProp, startReminderWatch, fillSeries, canSchedule, repeatLabel, stopSeries, attendeeNames, seriesOf } from './meetings.js';
 
 const $ = (id) => document.getElementById(id);
 const CFG_KEY = 'hive:config';
@@ -170,7 +171,7 @@ class App {
       { id: uid(), type: 'todo', html: 'Drag the ⋮⋮ handle to move blocks, click it for more options', checked: false },
       { id: uid(), type: 'todo', html: 'Press <b>Ctrl K</b> to search every page', checked: false },
       { id: uid(), type: 'todo', html: 'Bring your Notion pages over with <b>Import</b> in the sidebar', checked: false },
-      { id: uid(), type: 'callout', icon: '💡', html: 'Open <b>Settings &amp; sync</b> to connect Supabase so your whole team shares the same workspace.' },
+      { id: uid(), type: 'callout', icon: '💡', html: 'Click your name at the bottom left → <b>Settings</b> to connect team sync, so your whole team shares the same workspace.' },
       { id: uid(), type: 'toggle', html: 'Keyboard shortcuts', body: 'Ctrl+B bold · Ctrl+I italic · Ctrl+U underline · Ctrl+E code · Ctrl+K link · Ctrl+Shift+H highlight · Ctrl+D duplicate block · Shift+Enter line break', open: false },
       { id: uid(), type: 'page', pageId: tasks.id, html: '' },
     ];
@@ -253,16 +254,9 @@ class App {
     $('newDbBottom').onclick = () => { const p = this.store.create({ kind: 'db', title: '' }); this.go(p.id, { focusTitle: true }); };
     $('openSearch').onclick = () => this.openSearch();
     $('openTrash').onclick = () => this.openTrash();
-    $('openSettings').onclick = () => this.openSettings();
-    $('openImport').onclick = () => this.openImport();
-    $('openMeetings').onclick = () => this.go(meetingsDb(this).id);
-    $('openCalendar').onclick = () => this.openCalendar();
-    $('addReminder').onclick = () => reminderDialog(this);
-    $('tabPages').onclick = () => this.setTab('pages');
-    $('tabCrm').onclick = () => { this.setTab('crm'); if (!inCrm(this, this.store.get(this.current))) this.go(crm(this, true).home.id); };
-    $('tabMeetings').onclick = () => { this.setTab('meetings'); if (!isMeeting(this, this.store.get(this.current)) && !this.store.get(this.current)?.meetings) this.go(meetingsDb(this).id); };
-    $('startMeeting').onclick = () => startInstant(this);
-    $('scheduleMeeting').onclick = () => scheduleDialog(this);
+    $('importDocs').onclick = () => this.openImport();
+    // Each tab opens its own section. Clicking the tab you are already in goes to that section's start page.
+    for (const [tab, el] of [['pages', 'tabPages'], ['meetings', 'tabMeetings'], ['crm', 'tabCrm']]) $(el).onclick = () => this.openSection(tab);
     $('themeBtn').onclick = () => { this.prefs.theme = document.documentElement.classList.contains('dark') ? 'light' : 'dark'; this.savePrefs(); this.applyTheme(); this.renderPage(); };
     $('commentsBtn').onclick = () => { if (this.comments?.open) this.comments.close(); else { this.ai?.close(); this.comments?.openPanel(this.current); } };
     $('aiBtn').onclick = () => this.ai.toggle(this.current);
@@ -282,13 +276,29 @@ class App {
   }
 
   /* ---------- routing ---------- */
+  sectionOf(p) { return !p ? 'pages' : (p.meetings || isMeeting(this, p)) ? 'meetings' : inCrm(this, p) ? 'crm' : 'pages'; }
+  sectionHome(tab) {
+    if (tab === 'crm') return crm(this, true).home.id;
+    if (tab === 'meetings') { const db = meetingsDb(this); ensureTypeProp(this); return db.id; }
+    const doc = this.store.children(null).find((p) => !p.meetings && !p.crm && !p.template && !p.private && !this.store.isTrashed(p)) || this.store.create({ title: '' });
+    return doc.id;
+  }
+  openSection(tab) {
+    const cur = this.store.get(this.current);
+    const here = this.sectionOf(cur) === tab;
+    this.last = this.last || {};
+    const back = this.last[tab] && this.store.get(this.last[tab]);
+    const target = !here && back && !this.store.isTrashed(back) && this.sectionOf(back) === tab ? back.id : this.sectionHome(tab);
+    this.setTab(tab);
+    if (target !== this.current) this.go(target); else this.renderSidebar();
+  }
   route() {
     const callMatch = location.hash.match(/^#\/call\/(.+)$/);
     const id = callMatch ? callMatch[1] : location.hash.replace(/^#\/?/, '');
     const p = id && this.store.get(id);
-    if (p) { this.current = id; }
+    if (p) { this.current = id; this.last = this.last || {}; this.last[this.sectionOf(p)] = id; }
     else {
-      const first = this.store.children(null)[0];
+      const first = this.store.children(null).find((x) => !x.meetings && !x.crm && !x.template && !this.store.isTrashed(x)) || this.store.children(null)[0];
       if (first) { location.replace('#/' + first.id); return; }
       this.current = null;
     }
@@ -344,9 +354,9 @@ class App {
     localStorage.setItem('hive:expanded', JSON.stringify([...this.expanded]));
     setTimeout(() => { this.renderPresence?.(); this.renderInboxBadge(); }, 0);
     const cur = this.store.get(this.current);
-    this.setTab(cur && (cur.meetings || isMeeting(this, cur)) ? 'meetings' : cur && inCrm(this, cur) ? 'crm' : (this.tab === 'meetings' && !cur ? 'meetings' : (cur ? 'pages' : this.tab || 'pages')));
+    this.setTab(cur ? this.sectionOf(cur) : this.tab || 'pages');
     renderCrmPane(this, $('paneCrm'));
-    const up = upcoming(this, 6);
+    const up = upcoming(this, 4);
     $('upList').innerHTML = '';
     if (!up.length) $('upList').append(h('div', { class: 'tree-empty' }, 'Nothing scheduled'));
     up.forEach(({ r, i }) => {
@@ -450,6 +460,22 @@ class App {
         h('button', { class: 'btn', style: 'margin-left:8px', onclick: () => { this.store.restore(p.id); this.renderPage(); } }, 'Restore'),
         h('button', { class: 'btn', style: 'margin-left:8px', onclick: () => confirmBox('Delete forever', 'This cannot be undone.', 'Delete', async () => { await this.store.destroy(p.id); location.hash = ''; }) }, 'Delete forever')));
     }
+    // App screens (CRM home, Stats, Meetings) have their own header instead of a cover, icon and editable title.
+    if (p.crm === 'home' || p.crm === 'stats' || p.meetings) {
+      const page = h('div', { class: 'page wide app-page' });
+      c.append(page);
+      this.editor = null; this.dbView = null;
+      if (p.crm === 'home') page.append(crmHome(this));
+      else if (p.crm === 'stats') page.append(crmStats(this));
+      else {
+        page.append(this.meetingsHome());
+        const holder = h('div', { class: 'apanel flush mt-db' });
+        page.append(holder);
+        this.dbView = new DatabaseView(holder, p, this);
+      }
+      c.scrollTop = scroll;
+      return;
+    }
     const cover = this.store.isRow(p) && !p.cover ? '' : autoCover(p);
     if (cover) c.append(h('div', { class: 'cover', style: `margin:0;background:${cover.startsWith('linear') ? cover : `url("${esc(safeUrl(cover))}") center/cover`}` }));
     const wide = p.kind === 'db' || p.fullWidth;
@@ -523,60 +549,45 @@ class App {
     ], anchor);
   }
   meetingsHome() {
-    const up = upcoming(this, 5);
-    const list = h('div', { class: 'mh-list' });
-    if (!up.length) list.append(h('div', { class: 'mh-empty' }, h('img', { src: 'assets/empty-meetings.svg', alt: '', class: 'mh-empty-art' }), h('div', {}, 'No upcoming meetings or reminders. Schedule one and it shows up here.')));
-    up.forEach(({ r, i }) => {
-      const live = (r.meeting?.liveUntil || 0) > Date.now();
-      const today = i.start.toDateString() === new Date().toDateString();
-      if (i.reminder) {
-        list.append(h('div', { class: 'mh-ev' }, h('div', { class: 'mh-bar rem' }),
-          h('div', { class: 'mh-ev-body', onclick: () => this.go(r.id) },
-            h('div', { class: 'mh-ev-t' }, '🔔 ' + (r.title || 'Reminder')),
-            h('div', { class: 'mh-ev-s' }, (today ? 'Today' : i.start.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })) + ' · ' + (i.allDay ? 'all day' : i.time)))));
-        return;
-      }
-      list.append(h('div', { class: 'mh-ev' },
-        h('div', { class: 'mh-bar' }),
-        h('div', { class: 'mh-ev-body', onclick: () => this.go(r.id) },
-          h('div', { class: 'mh-ev-t' }, r.title || 'Meeting'),
-          h('div', { class: 'mh-ev-s' }, (today ? 'Today' : i.start.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })) + ' · ' + i.start.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '–' + i.end.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + (i.attendees ? ' · ' + attendeeNames(this, i.attendees).join(', ') : ''))),
-        h('button', { class: 'btn' + (live ? ' primary' : ''), onclick: () => this.go(r.id, { call: true }) }, live ? 'Join' : 'Start')));
-    });
-    return h('div', {},
-      h('div', { class: 'mh-label' }, '🗓️ Upcoming events'),
-      h('div', { class: 'mh-panel' },
-        h('div', { class: 'mh-left' },
-          h('div', { style: 'font-size:40px' }, '🎥'),
-          h('div', { class: 'mh-left-t' }, 'Meet by video inside Hive. Notes are taken for you.'),
-          h('div', { class: 'btn-row', style: 'justify-content:center' },
-            h('button', { class: 'btn primary', onclick: () => startInstant(this) }, 'Start a meeting now'),
-            canSchedule(this) ? h('button', { class: 'btn', onclick: () => scheduleDialog(this) }, 'Schedule') : null,
-            canSchedule(this) ? h('button', { class: 'btn', onclick: () => scheduleDialog(this, { standup: true }) }, '🧍 Daily stand-up') : null,
-            h('button', { class: 'btn', onclick: () => reminderDialog(this) }, '🔔 Reminder'),
-            h('button', { class: 'btn', onclick: () => this.openCalendar() }, '📆 Calendar'))),
-        list),
-      this.seriesPanel(),
-      h('div', { class: 'mh-label', style: 'margin-top:22px' }, this.wantView === 'calendar' ? '📆 Calendar · click a day to add a meeting or reminder' : '📝 Meeting notes'));
-  }
-  seriesPanel() {
+    const up = upcoming(this, 8);
     const db = meetingsDb(this, false);
-    const list = (db?.series || []).filter((sr) => !sr.stopped);
-    const box = h('div', { class: 'mh-series' });
-    if (list.length) {
-      box.append(h('div', { class: 'mh-label', style: 'margin-top:22px' }, '🔁 Repeating meetings'));
-      list.forEach((sr) => box.append(h('div', { class: 'mh-ev' }, h('div', { class: 'mh-bar' + (sr.standup ? ' su' : '') }),
-        h('div', { class: 'mh-ev-body' }, h('div', { class: 'mh-ev-t' }, (sr.standup ? '🧍 ' : '🎥 ') + (sr.title || 'Meeting')),
-          h('div', { class: 'mh-ev-s' }, repeatLabel(sr) + ' · ' + sr.duration + ' min' + (sr.attendees ? ' · ' + sr.attendees.split(/[,;]+/).length + ' people' : ''))),
-        canSchedule(this) ? h('button', { class: 'btn small-btn', onclick: () => { if (!confirm('Stop repeating "' + (sr.title || 'Meeting') + '"? Future meetings without notes are removed.')) return; stopSeries(this, sr); this.renderPage(); this.renderSidebar(); } }, 'Stop') : null)));
-    }
-    // who may schedule (admins decide; only shown when roles exist)
-    if (db && crm(this) && isAdminUser(this)) {
-      const every = db.scheduleBy === 'everyone';
-      box.append(h('div', { class: 'mh-perm' }, h('span', { class: 'muted' }, 'Who can schedule meetings:'),
-        ...[['admins', 'Admins only'], ['everyone', 'Everyone']].map(([k, l]) => h('button', { class: 'view-tab' + ((every ? 'everyone' : 'admins') === k ? ' active' : ''), onclick: () => { db.scheduleBy = k; this.store.touch(db.id); this.renderPage(); } }, l))));
-    }
-    return box;
+    const sched = canSchedule(this);
+    const live = (r) => (r.meeting?.liveUntil || 0) > Date.now();
+    // upcoming, grouped by day
+    const groups = [];
+    up.forEach((x) => { const d = relDay(x.i.start); let g = groups.find((y) => y.d === d); if (!g) groups.push(g = { d, items: [] }); g.items.push(x); });
+    const upBody = groups.flatMap((g) => [h('div', { class: 'mday' }, g.d), ...g.items.map(({ r, i }) => {
+      const tone = i.reminder ? 't-amber' : r.series && seriesOf(this, r)?.standup ? 't-violet' : 't-blue';
+      const t = i.allDay ? h('span', { class: 'mtime' }, h('b', {}, 'All day')) : h('span', { class: 'mtime' }, h('b', {}, i.start.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })), i.reminder ? '' : i.duration + ' min');
+      const names = i.attendees ? attendeeNames(this, i.attendees) : [];
+      return h('div', { class: 'arow', onclick: () => this.go(r.id), style: 'cursor:pointer' }, h('span', { class: 'mkind ' + tone }), t,
+        h('span', { class: 'ar-t' }, (i.reminder ? '🔔 ' : '') + (r.title || (i.reminder ? 'Reminder' : 'Meeting')), r.series ? h('span', { class: 'ar-m', style: 'margin-left:8px' }, '🔁') : null),
+        names.length ? h('span', { class: 'avs' }, ...names.slice(0, 4).map((n) => avatar(n, 22))) : null,
+        i.reminder ? null : h('button', { class: 'abtn sm' + (live(r) ? ' primary' : ''), onclick: (e) => { e.stopPropagation(); this.go(r.id, { call: true }); } }, live(r) ? '● Join' : 'Start'));
+    })]);
+    const today = up.filter((x) => relDay(x.i.start) === 'Today' && !x.i.reminder).length;
+    const series = (db?.series || []).filter((sr) => !sr.stopped);
+    const seriesRows = series.map((sr) => h('div', { class: 'arow' }, h('span', { class: 'mkind ' + (sr.standup ? 't-violet' : 't-blue') }),
+      h('span', { class: 'ar-t' }, (sr.standup ? '🧍 ' : '') + (sr.title || 'Meeting'), h('div', { class: 'ar-m' }, repeatLabel(sr) + ' · ' + sr.duration + ' min')),
+      sched ? h('button', { class: 'abtn sm ghost', onclick: () => { if (!confirm('Stop repeating "' + (sr.title || 'Meeting') + '"? Future meetings without notes are removed.')) return; stopSeries(this, sr); this.renderPage(); this.renderSidebar(); } }, 'Stop') : null));
+    const notes = db ? this.store.children(db.id).filter((r) => !isReminder(this, r) && !this.store.isTrashed(r) && (r.meeting?.endedAt || (r.series ? (r.updatedAt || 0) - (r.createdAt || 0) > 5000 : (r.blocks || []).some((b) => b.html))))
+      .sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 6) : [];
+    const noteRows = notes.map((r) => h('a', { class: 'arow', href: '#/' + r.id }, h('span', {}, r.icon || '📝'), h('span', { class: 'ar-t' }, r.title || 'Meeting'), h('span', { class: 'ar-m' }, timeAgo(r.updatedAt))));
+    const perm = db && crm(this) && isAdminUser(this) ? h('div', { class: 'mh-perm', style: 'padding:6px 8px 10px' }, h('span', { class: 'ar-m' }, 'Who can schedule'),
+      segmented([['admins', 'Admins only'], ['everyone', 'Everyone']], db.scheduleBy === 'everyone' ? 'everyone' : 'admins', (k) => { db.scheduleBy = k; this.store.touch(db.id); this.renderPage(); })) : null;
+    return h('div', {},
+      appHead('Meetings', today ? `${today} meeting${today > 1 ? 's' : ''} today` : 'Video calls, daily stand-ups and reminders', [
+        h('button', { class: 'abtn', onclick: () => this.openCalendar() }, '📆 Calendar'),
+        h('button', { class: 'abtn', onclick: () => reminderDialog(this) }, '🔔 Reminder'),
+        sched ? h('button', { class: 'abtn', onclick: () => scheduleDialog(this, { standup: true }) }, '🧍 Daily stand-up') : null,
+        sched ? h('button', { class: 'abtn', onclick: () => scheduleDialog(this) }, '🗓 Schedule') : null,
+        h('button', { class: 'abtn primary', onclick: () => startInstant(this) }, '🎥 Start a meeting now')]),
+      h('div', { class: 'agrid' },
+        h('div', {}, panel('Upcoming', upBody, { empty: sched ? 'Nothing scheduled. Set up a daily stand-up or schedule a meeting.' : 'Nothing scheduled yet.' })),
+        h('div', {},
+          panel('Repeating meetings', [...seriesRows, perm], { empty: sched ? 'No repeating meetings. Try a daily stand-up.' : 'None yet.' }),
+          panel('Recent notes', noteRows, { empty: 'Notes appear here after meetings.' }))),
+      h('div', { class: 'app-section-t' }, this.wantView === 'calendar' ? 'Calendar · click a day to add a meeting or reminder' : 'All meetings'));
   }
   rowProps(row) {
     const db = this.store.get(row.parentId);
@@ -784,7 +795,7 @@ class App {
   /* ---------- import ---------- */
   openImport() {
     const status = h('p', { style: 'color:var(--muted)' });
-    const drop = h('div', { class: 'dropzone' }, 'Drop a Notion export (.zip), Markdown (.md) or CSV files here, or click to choose');
+    const drop = h('div', { class: 'dropzone' }, 'Drop .md files, a Notion export (.zip) or CSV files here');
     const handle = async (files) => {
       status.textContent = 'Reading files…';
       try {
@@ -817,10 +828,14 @@ class App {
     drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
     drop.addEventListener('dragleave', () => drop.classList.remove('over'));
     drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); handle([...e.dataTransfer.files]); });
-    modal('Import', h('div', {},
-      h('p', {}, 'From Notion: open Settings → Workspace → Export (or a page\'s ⋯ menu → Export), choose ', h('b', {}, 'Markdown & CSV'), ', include subpages, and drop the downloaded .zip here. Pages, sub-pages, databases (as tables and boards) and images come across.'),
+    modal('Import into Documents', h('div', {},
+      h('p', {}, 'Each Markdown (.md) or text file becomes a document, named after the file. You can rename it afterwards by clicking its title. CSV files become tables.'),
       drop, status,
-      h('div', { class: 'btn-row' }, h('button', { class: 'btn', onclick: () => this.pickFile('', true, handle, true) }, 'Choose an unzipped folder'))));
+      h('div', { class: 'btn-row' },
+        h('button', { class: 'btn primary', onclick: () => this.pickFile('.md,.markdown,.txt,.csv', true, handle) }, '📄 Choose .md files'),
+        h('button', { class: 'btn', onclick: () => this.pickFile('.zip', false, handle) }, 'Notion export (.zip)'),
+        h('button', { class: 'btn', onclick: () => this.pickFile('', true, handle, true) }, 'A whole folder')),
+      h('p', { class: 'muted', style: 'font-size:12px' }, 'From Notion: Settings → Workspace → Export (or a page\'s ⋯ → Export), choose Markdown & CSV with subpages, and drop the .zip here. Sub-pages, databases and images come across.')));
   }
 
   /* ---------- settings ---------- */
@@ -830,7 +845,6 @@ class App {
     const key = h('input', { type: 'text', placeholder: 'eyJhbGciOi… (anon public key)', value: cfg.key || '' });
     const adapter = this.store.adapter;
     const signedIn = adapter instanceof SupabaseAdapter && adapter.signedIn;
-    const { input: newPass, wrap: newPassWrap } = passwordField('New password', 'new-password');
     const body = h('div', {},
       h('h3', { style: 'margin-top:0' }, 'Where your pages are stored'),
       h('p', {}, cfg.mode === 'supabase' ? '✅ Team sync with Supabase' + (signedIn ? ` (signed in as ${adapter.user.email})` : '') : '💻 This browser only. Teammates can\'t see these pages yet.'),
@@ -845,13 +859,6 @@ class App {
             location.reload();
           } }, 'Connect Supabase'),
           cfg.fromFile ? null : h('button', { class: 'btn', onclick: () => { localStorage.setItem(CFG_KEY, JSON.stringify({ mode: 'local' })); location.reload(); } }, 'Use this browser only'))),
-      h('div', { class: 'btn-row' },
-        signedIn ? h('button', { class: 'btn', onclick: async () => { await adapter.signOut(); location.reload(); } }, 'Sign out') : null),
-      signedIn ? h('div', {}, h('label', {}, 'Change your password'), newPassWrap,
-        h('div', { class: 'btn-row' }, h('button', { class: 'btn', onclick: async () => {
-          const { error } = await adapter.client.auth.updateUser({ password: newPass.value });
-          toast(error ? error.message : 'Password updated');
-        } }, 'Update password'))) : null,
       filesEnabled() && signedIn ? h('div', {},
         h('h3', {}, 'Calendar sync'),
         h('p', {}, h('b', {}, 'See Hive in Google Calendar: '), 'subscribe to the team calendar link. Meetings and reminders appear in Google and update by themselves.'),
@@ -905,11 +912,8 @@ class App {
       })() : null,
       h('div', { class: 'btn-row' },
         h('button', { class: 'btn', onclick: () => this.download(`hive-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify({ app: 'hive', version: 1, pages: this.store.all() }), 'application/json') }, 'Download backup'),
-        h('button', { class: 'btn', onclick: () => { closeModal(); this.openImport(); } }, 'Restore / import')),
-      h('h3', {}, 'Appearance'),
-      h('div', { class: 'btn-row' },
-        ...['light', 'dark', 'system'].map((t) => h('button', { class: 'btn' + ((this.prefs.theme || 'system') === t ? ' primary' : ''), onclick: () => { this.prefs.theme = t === 'system' ? '' : t; this.savePrefs(); this.applyTheme(); closeModal(); this.renderPage(); } }, t[0].toUpperCase() + t.slice(1)))));
-    modal('Settings & sync', body);
+        h('button', { class: 'btn', onclick: () => { closeModal(); this.openImport(); } }, 'Restore / import')));
+    modal('Storage, sync & backups', body);
   }
 }
 

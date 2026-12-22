@@ -5,6 +5,7 @@ import { uid } from './store.js';
 import { h, esc, tagStyle, fmtDate } from './util.js';
 import { modal, closeModal, toast } from './ui.js';
 import { DatabaseView, setRelation, getVal, displayText } from './database.js';
+import { appHead, btn, kpi, panel, pill, prio, avatar, field, select, chooser, greeting, segmented } from './appui.js';
 
 export const TICKET_STATUS = [['todo', 'To do', 'gray'], ['progress', 'In progress', 'blue'], ['waiting', 'Waiting', 'yellow'], ['blocked', 'Blocked', 'red'], ['cancelled', 'Cancelled', 'brown'], ['done', 'Done', 'green']];
 const PRIORITY = [['low', 'Low', 'gray'], ['medium', 'Medium', 'blue'], ['high', 'High', 'orange'], ['urgent', 'Urgent', 'red']];
@@ -117,114 +118,150 @@ function ticketLine(app, c, t) {
 export function newTicketDialog(app, { project = null, customer = null } = {}) {
   const c = crm(app, true); ensureMe(app);
   const meRow = me(app, c);
-  const title = h('input', { class: 'minput', placeholder: 'What needs to be done?' });
-  const sel = (list, cur, none) => { const s = h('select', { class: 'minput' }, none ? h('option', { value: '' }, none) : null, ...list.map((r) => h('option', { value: r.id }, r.title || 'Untitled'))); s.value = cur || ''; return s; };
+  const title = h('input', { class: 'big', placeholder: 'Ticket title, e.g. "Send the quote to Solar Vendée"' });
+  const desc = h('textarea', { class: 'desc', rows: 3, placeholder: 'Add details, steps or links (optional)' });
+  const opts = (list, none) => [['', none], ...list.map((r) => [r.id, r.title || 'Untitled'])];
   const myProjects = rows(app, c.projects).filter((p) => isAdmin(app) || linked(p, prop(c.projects, 'members')).includes(meRow?.id));
-  const pSel = sel(myProjects, project, '— No project —');
-  const aSel = sel(rows(app, c.team), meRow?.id, '— Unassigned —');
-  const cSel = sel(rows(app, c.customers), customer, '— No customer —');
-  const priority = prop(c.tickets, 'priority');
-  const prSel = h('select', { class: 'minput' }, ...priority.options.map((o) => h('option', { value: o.id }, o.name))); prSel.value = optId(priority, 'medium');
-  const due = h('input', { class: 'minput', type: 'date' });
-  const desc = h('textarea', { class: 'cm-input', rows: 3, placeholder: 'Details (optional)' });
+  const pSel = select(opts(myProjects, 'No project'), project || (myProjects.length === 1 ? myProjects[0].id : ''));
+  const aSel = select(opts(rows(app, c.team), 'Unassigned'), meRow?.id || '');
+  const cSel = select(opts(rows(app, c.customers), 'No customer'), customer || '');
+  const priority = prop(c.tickets, 'priority'), status = prop(c.tickets, 'status');
+  const TONES = { low: 'slate', medium: 'blue', high: 'amber', urgent: 'red', todo: 'neutral', progress: 'blue', waiting: 'amber', blocked: 'red', cancelled: 'slate', done: 'green' };
+  const pr = chooser(priority.options.map((o) => [o.id, o.name, TONES[o.key]]), optId(priority, 'medium'));
+  const st = chooser(status.options.filter((o) => ['todo', 'progress', 'waiting', 'blocked'].includes(o.key)).map((o) => [o.id, o.name, TONES[o.key]]), optId(status, 'todo'));
+  const due = h('input', { class: 'finput', type: 'date' });
+  // when a project is chosen, offer its customer
+  pSel.addEventListener('change', () => { const pj = app.store.get(pSel.value); const cs = pj ? linked(pj, prop(c.projects, 'customers')) : []; if (cs.length && !cSel.value) cSel.value = cs[0]; });
   const save = () => {
-    if (!title.value.trim()) { title.focus(); return; }
-    const st = prop(c.tickets, 'status');
+    if (!title.value.trim()) { title.focus(); title.classList.add('shake'); setTimeout(() => title.classList.remove('shake'), 400); return; }
     const t = app.store.create({ parentId: c.tickets.id, title: title.value.trim(), icon: '🎫', createdBy: app.store.userName || '',
-      props: { [st.id]: optId(st, 'todo'), [priority.id]: prSel.value, [prop(c.tickets, 'due').id]: due.value },
+      props: { [status.id]: st.value, [priority.id]: pr.value, [prop(c.tickets, 'due').id]: due.value },
       blocks: desc.value.trim() ? desc.value.trim().split('\n').map((l) => ({ id: uid(), type: 'p', html: esc(l) })) : [] });
     if (pSel.value) setRelation(t, prop(c.tickets, 'project'), [pSel.value]);
     if (aSel.value) setRelation(t, prop(c.tickets, 'assignee'), [aSel.value]);
     if (cSel.value) setRelation(t, prop(c.tickets, 'customer'), [cSel.value]);
-    closeModal(); toast('Ticket created'); app.renderPage(); app.renderSidebar();
+    closeModal(); toast('Ticket created'); app.onLocalEdit?.(t.id); app.renderPage(); app.renderSidebar();
   };
   title.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
-  const row = (label, el) => h('label', { class: 'crm-field' }, h('span', {}, label), el);
-  modal('🎫 New ticket', h('div', { class: 'crm-form' }, title, row('Project', pSel), row('Assignee', aSel), row('Customer', cSel), row('Priority', prSel), row('Due date', due), desc,
-    h('div', { class: 'crm-actions' }, h('button', { class: 'btn', onclick: closeModal }, 'Cancel'), h('button', { class: 'btn primary', onclick: save }, 'Create ticket'))));
+  modal('New ticket', h('div', { class: 'aform' }, title, desc,
+    h('div', { class: 'fgrid' },
+      field('Project', pSel), field('Assign to', aSel),
+      field('Customer', cSel), field('Due date', due),
+      h('div', { class: 'ffield wide' }, h('span', { class: 'ff-l' }, 'Priority'), pr),
+      h('div', { class: 'ffield wide' }, h('span', { class: 'ff-l' }, 'Status'), st)),
+    h('div', { class: 'aform-foot' }, h('span', { class: 'hint' }, 'Press Enter in the title to create'), btn('Cancel', closeModal, 'ghost'), btn('Create ticket', save, 'primary'))));
   setTimeout(() => title.focus(), 0);
 }
 
 export function newProjectDialog(app) {
   if (!isAdmin(app)) return toast('Only admins can create projects');
   const c = crm(app, true);
-  const name = h('input', { class: 'minput', placeholder: 'Project name' });
-  const desc = h('input', { class: 'minput', placeholder: 'Short description (optional)' });
-  const due = h('input', { class: 'minput', type: 'date' });
-  const pick = (list, label) => h('div', { class: 'crm-pick' }, h('div', { class: 'crm-pick-label' }, label),
-    list.length ? h('div', { class: 'crm-pick-list' }, ...list.map((r) => h('label', {}, h('input', { type: 'checkbox', value: r.id }), ' ' + (r.title || 'Untitled')))) : h('div', { class: 'muted-note' }, 'None yet'));
-  const members = pick(rows(app, c.team), 'Members'), custs = pick(rows(app, c.customers), 'Customers');
+  const name = h('input', { class: 'big', placeholder: 'Project name' });
+  const desc = h('textarea', { class: 'desc', rows: 2, placeholder: 'What is this project about? (optional)' });
+  const start = h('input', { class: 'finput', type: 'date', value: new Date().toISOString().slice(0, 10) });
+  const due = h('input', { class: 'finput', type: 'date' });
+  const pick = (list, empty) => list.length ? h('div', { class: 'checks' }, ...list.map((r) => h('label', {}, h('input', { type: 'checkbox', value: r.id }), r.title || 'Untitled'))) : h('div', { class: 'ff-h' }, empty);
+  const members = pick(rows(app, c.team), 'No team members yet.'), custs = pick(rows(app, c.customers), 'No customers yet. Add one from the CRM page.');
   const save = () => {
     if (!name.value.trim()) { name.focus(); return; }
     const st = prop(c.projects, 'status');
     const p = app.store.create({ parentId: c.projects.id, title: name.value.trim(), icon: '📁', createdBy: app.store.userName || '',
-      props: { [st.id]: optId(st, 'active'), [prop(c.projects, 'due').id]: due.value, [prop(c.projects, 'description').id]: desc.value.trim(), [prop(c.projects, 'start').id]: new Date().toISOString().slice(0, 10) } });
-    const ids = (box) => [...box.querySelectorAll('input:checked')].map((i) => i.value);
+      props: { [st.id]: optId(st, 'active'), [prop(c.projects, 'due').id]: due.value, [prop(c.projects, 'description').id]: desc.value.trim(), [prop(c.projects, 'start').id]: start.value } });
+    const ids = (box) => [...box.querySelectorAll?.('input:checked') || []].map((i) => i.value);
     setRelation(p, prop(c.projects, 'members'), ids(members));
     setRelation(p, prop(c.projects, 'customers'), ids(custs));
     closeModal(); app.go(p.id);
   };
-  modal('📁 New project', h('div', { class: 'crm-form' }, name, desc, h('label', { class: 'crm-field' }, h('span', {}, 'Due date'), due), members, custs,
-    h('div', { class: 'crm-actions' }, h('button', { class: 'btn', onclick: closeModal }, 'Cancel'), h('button', { class: 'btn primary', onclick: save }, 'Create project'))));
+  name.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
+  modal('New project', h('div', { class: 'aform' }, name, desc,
+    h('div', { class: 'fgrid' }, field('Start date', start), field('Due date', due),
+      h('div', { class: 'ffield wide' }, h('span', { class: 'ff-l' }, 'Team members'), members),
+      h('div', { class: 'ffield wide' }, h('span', { class: 'ff-l' }, 'Customers'), custs)),
+    h('div', { class: 'aform-foot' }, h('span', { class: 'hint' }), btn('Cancel', closeModal, 'ghost'), btn('Create project', save, 'primary'))));
   setTimeout(() => name.focus(), 0);
 }
 
 function quickAdd(app, db, label) {
-  const name = h('input', { class: 'minput', placeholder: label + ' name' });
-  const save = () => { if (!name.value.trim()) return; const r = app.store.create({ parentId: db.id, title: name.value.trim(), createdBy: app.store.userName || '' }); closeModal(); app.go(r.id); };
+  const name = h('input', { class: 'big', placeholder: label + ' name' });
+  const extra = db.crm === 'customers' ? ['company', 'email', 'phone', 'city'].map((k) => [k, h('input', { class: 'finput', type: k === 'email' ? 'email' : 'text' })]) : [];
+  const save = () => {
+    if (!name.value.trim()) return name.focus();
+    const props = {};
+    extra.forEach(([k, el]) => { const p = prop(db, k); if (p && el.value.trim()) props[p.id] = el.value.trim(); });
+    if (db.crm === 'customers') { const s0 = prop(db, 'status'); if (s0) props[s0.id] = optId(s0, 'active'); }
+    const r = app.store.create({ parentId: db.id, title: name.value.trim(), icon: db.crm === 'customers' ? '🤝' : '', props, createdBy: app.store.userName || '' });
+    closeModal(); app.go(r.id);
+  };
   name.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
-  modal('New ' + label.toLowerCase(), h('div', { class: 'crm-form' }, name, h('div', { class: 'crm-actions' }, h('button', { class: 'btn primary', onclick: save }, 'Create'))));
+  const L = { company: 'Company', email: 'Email', phone: 'Phone', city: 'City' };
+  modal('New ' + label.toLowerCase(), h('div', { class: 'aform' }, name,
+    extra.length ? h('div', { class: 'fgrid' }, ...extra.map(([k, el]) => field(L[k], el))) : null,
+    h('div', { class: 'aform-foot' }, h('span', { class: 'hint' }), btn('Cancel', closeModal, 'ghost'), btn('Create', save, 'primary'))));
   setTimeout(() => name.focus(), 0);
 }
 
 /* ---------- CRM home ---------- */
+const today = () => new Date().toISOString().slice(0, 10);
+function ticketRow(app, c, t) {
+  const st = prop(c.tickets, 'status'), pr = prop(c.tickets, 'priority'), due = prop(c.tickets, 'due');
+  const k = optKey(t, st), o = st.options.find((x) => x.key === k);
+  const proj = linked(t, prop(c.tickets, 'project')).map((id) => app.store.get(id)?.title).filter(Boolean).join(', ');
+  const who = linked(t, prop(c.tickets, 'assignee')).map((id) => app.store.get(id)?.title).filter(Boolean);
+  const d = t.props?.[due?.id], late = d && OPEN(k) && d < today();
+  return h('a', { class: 'arow', href: '#/' + t.id }, pill(o?.name || 'To do', k || 'todo'),
+    h('span', { class: 'ar-t' }, t.title || 'Untitled ticket'),
+    proj ? h('span', { class: 'ar-m' }, proj) : null, prio(optKey(t, pr)),
+    d ? h('span', { class: 'ar-m' + (late ? ' late' : '') }, (late ? 'Overdue · ' : '') + fmtDate(d)) : null,
+    who.length ? h('span', { class: 'avs' }, ...who.slice(0, 3).map((n) => avatar(n))) : null);
+}
 export function crmHome(app) {
   const c = crm(app, true); ensureMe(app);
   const admin = isAdmin(app), meRow = me(app, c);
-  const st = prop(c.tickets, 'status'), asg = prop(c.tickets, 'assignee');
+  const st = prop(c.tickets, 'status'), asg = prop(c.tickets, 'assignee'), due = prop(c.tickets, 'due');
   const allT = rows(app, c.tickets);
+  const visible = admin ? allT : allT.filter((t) => linked(t, asg).includes(meRow?.id) || linked(t, prop(c.tickets, 'project')).some((id) => linked(app.store.get(id) || {}, prop(c.projects, 'members')).includes(meRow?.id)));
   const mine = allT.filter((t) => linked(t, asg).includes(meRow?.id) && OPEN(optKey(t, st)));
   const projects = rows(app, c.projects).filter((p) => admin || linked(p, prop(c.projects, 'members')).includes(meRow?.id));
-  const box = h('div', { class: 'crm-home' });
-  box.append(h('div', { class: 'crm-top' },
-    h('div', { class: 'crm-hello' }, `Hello ${meRow?.title || (app.store.userName || 'there').split('@')[0]}`, h('span', { class: 'tag', style: tagStyle(admin ? 'purple' : 'blue') }, admin ? 'Admin' : 'Employee')),
-    h('div', { class: 'crm-buttons' },
-      h('button', { class: 'btn primary', onclick: () => newTicketDialog(app) }, '＋ New ticket'),
-      admin ? h('button', { class: 'btn', onclick: () => newProjectDialog(app) }, '＋ New project') : null,
-      admin ? h('button', { class: 'btn', onclick: () => quickAdd(app, c.customers, 'Customer') }, '＋ New customer') : null,
-      h('button', { class: 'btn', onclick: () => app.go(statsPage(app).id) }, '📊 Stats'))));
-  // counters
-  const count = (k) => allT.filter((t) => optKey(t, st) === k).length;
-  box.append(h('div', { class: 'crm-stats' }, ...[['My open tickets', mine.length, 'blue'], ['In progress', count('progress'), 'blue'], ['Waiting', count('waiting'), 'yellow'], ['Blocked', count('blocked'), 'red'], ['Done', count('done'), 'green']]
-    .map(([l, n, col]) => h('div', { class: 'crm-stat' }, h('b', { style: `color:var(--c-${col}, inherit)` }, String(n)), h('span', {}, l)))));
-  // my tickets
-  const mt = h('div', { class: 'crm-section' }, h('h3', {}, '✅ My tickets'));
-  if (!mine.length) mt.append(h('div', { class: 'muted-note' }, 'Nothing assigned to you. Nice!'));
-  mine.sort((a, b) => String(a.props?.[prop(c.tickets, 'due').id] || '9').localeCompare(String(b.props?.[prop(c.tickets, 'due').id] || '9'))).forEach((t) => mt.append(ticketLine(app, c, t)));
-  // projects
-  const pj = h('div', { class: 'crm-section' }, h('h3', {}, '📁 ' + (admin ? 'Projects' : 'My projects')));
-  if (!projects.length) pj.append(h('div', { class: 'muted-note' }, admin ? 'No projects yet. Create one and add your team.' : 'You are not in a project yet. An admin can add you.'));
-  const grid = h('div', { class: 'crm-cards' });
-  projects.forEach((p) => {
-    const ts = linked(p, prop(c.projects, 'tickets')).map((id) => app.store.get(id)).filter(Boolean);
-    const done = ts.filter((t) => optKey(t, st) === 'done').length, live = ts.filter((t) => optKey(t, st) !== 'cancelled').length;
-    const pct = live ? Math.round((done / live) * 100) : 0;
-    const blocked = ts.filter((t) => optKey(t, st) === 'blocked').length;
-    grid.append(h('a', { class: 'crm-card', href: '#/' + p.id },
-      h('div', { class: 'crm-card-top' }, h('b', {}, (p.icon || '📁') + ' ' + (p.title || 'Untitled')), tag(p, prop(c.projects, 'status'))),
-      h('div', { class: 'crm-bar' }, h('span', { style: `width:${pct}%` })),
-      h('div', { class: 'ct-sub' }, `${done}/${live} tickets done` + (blocked ? ` · ${blocked} blocked` : '')),
-      h('div', { class: 'ct-sub' }, `👥 ${linked(p, prop(c.projects, 'members')).length} · 🤝 ${linked(p, prop(c.projects, 'customers')).length}`)));
+  const k = (t) => optKey(t, st);
+  const weekAgo = Date.now() - 7 * 864e5;
+  const name = (meRow?.title || app.prefs.displayName || (app.store.userName || 'there').split('@')[0]).split(' ')[0];
+  const box = h('div', { class: 'crm-app' });
+  box.append(appHead('CRM', [greeting() + ', ' + name, h('span', { class: 'role-badge ' + (admin ? 't-violet' : 't-blue') }, admin ? 'Admin' : 'Employee')], [
+    btn('📊 Stats', () => app.go(statsPage(app).id)),
+    admin ? btn('New customer', () => quickAdd(app, c.customers, 'Customer')) : null,
+    admin ? btn('New project', () => newProjectDialog(app)) : null,
+    btn('＋ New ticket', () => newTicketDialog(app), 'primary')]));
+  const open = (t) => app.go(c.tickets.id);
+  box.append(h('div', { class: 'kpis' },
+    kpi('Assigned to me', mine.length, 'violet', mine.filter((t) => t.props?.[due?.id] && t.props[due.id] < today()).length ? mine.filter((t) => t.props?.[due?.id] && t.props[due.id] < today()).length + ' overdue' : 'open tickets'),
+    kpi('In progress', visible.filter((t) => k(t) === 'progress').length, 'blue', '', open),
+    kpi('Waiting', visible.filter((t) => k(t) === 'waiting').length, 'amber', '', open),
+    kpi('Blocked', visible.filter((t) => k(t) === 'blocked').length, 'red', '', open),
+    kpi('Done this week', visible.filter((t) => k(t) === 'done' && (t.resolvedAt || 0) > weekAgo).length, 'green', visible.filter((t) => k(t) === 'done').length + ' done in total')));
+  // left: my tickets + latest activity; right: projects
+  const byDue = (a, b) => String(a.props?.[due?.id] || '9999').localeCompare(String(b.props?.[due?.id] || '9999'));
+  const left = h('div', {},
+    panel('My tickets', mine.sort(byDue).slice(0, 10).map((t) => ticketRow(app, c, t)), { empty: 'Nothing assigned to you right now.', actions: [btn('＋ New', () => newTicketDialog(app), 'sm')] }),
+    panel('Recently updated', visible.slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 6).map((t) => ticketRow(app, c, t)), { empty: 'No tickets yet. Create the first one.', actions: [h('a', { class: 'abtn sm ghost', href: '#/' + c.tickets.id }, 'All tickets →')] }));
+  const cards = projects.map((p) => {
+    const ts = linked(p, prop(c.projects, 'tickets')).map((id) => app.store.get(id)).filter((t) => t && !app.store.isTrashed(t));
+    const done = ts.filter((t) => k(t) === 'done').length, live = ts.filter((t) => k(t) !== 'cancelled').length;
+    const pct = live ? Math.round((done / live) * 100) : 0, blocked = ts.filter((t) => k(t) === 'blocked').length;
+    const pst = prop(c.projects, 'status'), po = pst.options.find((o) => o.id === p.props?.[pst.id]);
+    const people = linked(p, prop(c.projects, 'members')).map((id) => app.store.get(id)?.title).filter(Boolean);
+    return h('a', { class: 'pcard', href: '#/' + p.id },
+      h('div', { class: 'pcard-top' }, h('b', {}, p.title || 'Untitled'), po ? pill(po.name, po.key) : null),
+      h('div', { class: 'pbar' }, h('span', { style: `width:${pct}%` })),
+      h('div', { class: 'pcard-m' }, h('span', {}, `${pct}% · ${done}/${live} done` + (blocked ? ` · ${blocked} blocked` : '')), h('span', { class: 'avs' }, ...people.slice(0, 4).map((n) => avatar(n, 20)))));
   });
-  pj.append(grid);
-  // shortcuts to the full databases
-  const dbs = h('div', { class: 'crm-section' }, h('h3', {}, '🗂 All data'), h('div', { class: 'crm-links' },
-    ...[c.tickets, c.projects, c.customers, c.team].filter((d) => admin || d !== c.team).map((d) => h('a', { class: 'btn', href: '#/' + d.id }, (d.icon || '▦') + ' ' + d.title))));
-  box.append(mt, pj, dbs);
+  const right = h('div', {}, panel(admin ? 'Projects' : 'My projects', cards, { empty: admin ? 'No projects yet. Create one and add your team.' : 'You are not in a project yet. An admin can add you.', actions: [admin ? btn('＋ New', () => newProjectDialog(app), 'sm') : null] }));
+  box.append(h('div', { class: 'agrid' }, left, right));
+  const count = (d) => rows(app, d).length;
+  box.append(h('div', { class: 'app-section-t' }, 'Browse'), h('div', { class: 'tiles' },
+    ...[[c.tickets, '🎫'], [c.projects, '📁'], [c.customers, '🤝'], ...(admin ? [[c.team, '👥']] : [])].map(([d, i]) => h('a', { class: 'tile', href: '#/' + d.id }, h('span', { class: 'tile-i' }, i), d.title, h('b', {}, String(count(d)))))));
   return box;
 }
 
-/* ---------- panels on record pages ---------- */
 export function recordPanel(app, row) {
   const kind = crmDbOf(app, row); if (!kind) return null;
   const c = crm(app); if (!c) return null;
@@ -260,12 +297,8 @@ export function renderCrmPane(app, el) {
   el.innerHTML = '';
   const c = crm(app);
   const admin = isAdmin(app);
-  el.append(
-    h('button', { class: 'sb-item', id: 'openCrm', onclick: () => app.go(crm(app, true).home.id) }, h('span', {}, '🏢'), ' CRM home'),
-    h('button', { class: 'sb-item', onclick: () => newTicketDialog(app) }, h('span', {}, '🎫'), ' New ticket'),
-    h('button', { class: 'sb-item', onclick: () => app.go(statsPage(app).id) }, h('span', {}, '📊'), ' Stats'),
-    ...(admin ? [h('button', { class: 'sb-item', onclick: () => newProjectDialog(app) }, h('span', {}, '📁'), ' New project')] : []));
-  if (!c) return;
+  if (!c) { el.append(h('div', { class: 'tree-empty' }, 'Open the CRM to get started')); return; }
+  el.append(h('div', { class: 'tree-row' + (app.store.get(app.current)?.crm === 'stats' ? ' active' : ''), onclick: () => app.go(statsPage(app).id) }, h('span', { class: 'ti' }, '📊'), h('span', { class: 'tt' }, 'Stats')));
   const meRow = me(app, c);
   const st = prop(c.tickets, 'status');
   const projects = rows(app, c.projects).filter((p) => admin || linked(p, prop(c.projects, 'members')).includes(meRow?.id));
@@ -296,12 +329,11 @@ const fmtDur = (ms) => { if (!ms && ms !== 0) return '–'; const h2 = ms / 36e5
 export function crmStats(app) {
   const c = crm(app, true); ensureMe(app);
   const admin = isAdmin(app), meRow = me(app, c);
-  const box = h('div', { class: 'crm-home crm-statspage' });
+  const box = h('div', { class: 'crm-app crm-statspage' });
   const period = app.prefs.statsPeriod ?? 30;
   const since = period ? Date.now() - period * DAY : 0;
-  const ctl = h('div', { class: 'crm-period' }, ...[[7, '7 days'], [30, '30 days'], [90, '90 days'], [0, 'All time']].map(([d, l]) =>
-    h('button', { class: 'view-tab' + (period === d ? ' active' : ''), onclick: () => { app.prefs.statsPeriod = d; app.savePrefs(); app.renderPage(); } }, l)));
-  box.append(h('div', { class: 'crm-top' }, h('div', { class: 'crm-hello' }, admin ? 'Company stats' : 'My stats'), ctl));
+  const ctl = segmented([[7, '7 days'], [30, '30 days'], [90, '90 days'], [0, 'All time']], period, (d) => { app.prefs.statsPeriod = d; app.savePrefs(); app.renderPage(); });
+  box.append(appHead('Stats', admin ? 'How the whole team is doing: tickets created and resolved, by person, customer and project.' : 'Your tickets and your projects.', [ctl, btn('← CRM', () => app.go(c.home.id), 'ghost')]));
 
   const T = (k) => prop(c.tickets, k);
   const st = T('status'), due = T('due');
@@ -318,16 +350,16 @@ export function crmStats(app) {
   const open = tickets.filter((t) => OPEN(k(t)));
   const overdue = open.filter((t) => t.props?.[due?.id] && t.props[due.id] < today);
   const avg = (list) => (list.length ? list.reduce((s, t) => s + (t.resolvedAt - t.createdAt), 0) / list.length : null);
-  box.append(h('div', { class: 'crm-stats' }, ...[
-    ['Created', created.length], ['Resolved', resolved.length], ['Open now', open.length],
-    ['Blocked now', open.filter((t) => k(t) === 'blocked').length], ['Overdue', overdue.length], ['Avg. time to resolve', fmtDur(avg(resolved))],
-  ].map(([l, n]) => h('div', { class: 'crm-stat' }, h('b', {}, String(n)), h('span', {}, l)))));
+  const pl = period ? 'last ' + period + ' days' : 'all time';
+  box.append(h('div', { class: 'kpis' },
+    kpi('Created', created.length, 'blue', pl), kpi('Resolved', resolved.length, 'green', pl), kpi('Open now', open.length, 'neutral'),
+    kpi('Blocked now', open.filter((t) => k(t) === 'blocked').length, 'red'), kpi('Overdue', overdue.length, 'amber'), kpi('Avg. time to resolve', fmtDur(avg(resolved)), 'violet', pl)));
 
   box.append(weeklyChart(tickets));
 
   const table = (title, head, data, empty) => {
-    const s = h('div', { class: 'crm-section' }, h('h3', {}, title));
-    if (!data.length) { s.append(h('div', { class: 'muted-note' }, empty)); return s; }
+    const s = h('section', { class: 'apanel crm-section' }, h('div', { class: 'apanel-h' }, h('h2', {}, title)));
+    if (!data.length) { s.append(h('div', { class: 'aempty' }, empty)); return s; }
     s.append(h('div', { class: 'tblk-wrap' }, h('table', { class: 'crm-table' },
       h('thead', {}, h('tr', {}, ...head.map((x, i) => h('th', { class: i ? 'num' : '' }, x)))),
       h('tbody', {}, ...data.map((r) => h('tr', {}, ...r.map((x, i) => h('td', { class: i ? 'num' : '' }, typeof x === 'number' ? String(x) : x))))))));
@@ -335,29 +367,29 @@ export function crmStats(app) {
   };
   // per employee
   const people = admin ? team : team.filter((r) => r.id === meRow?.id);
-  box.append(table('👥 By employee', ['Employee', 'Created', 'Resolved', 'Open', 'Blocked', 'Overdue', 'Avg. resolve'],
+  box.append(table('By employee', ['Employee', 'Created', 'Resolved', 'Open', 'Blocked', 'Overdue', 'Avg. resolve'],
     people.map((r) => {
       const em = emailOf(r);
       const asg = tickets.filter((t) => linked(t, T('assignee')).includes(r.id));
       const res = resolved.filter((t) => linked(t, T('assignee')).includes(r.id) || (em && String(t.resolvedBy || '').toLowerCase() === em && !linked(t, T('assignee')).length));
-      return [chip(r, '👤'), created.filter((t) => em && String(t.createdBy || '').toLowerCase() === em).length, res.length, asg.filter((t) => OPEN(k(t))).length,
+      return [h('a', { class: 'pcell', href: '#/' + r.id }, avatar(r.title), r.title || 'Untitled'), created.filter((t) => em && String(t.createdBy || '').toLowerCase() === em).length, res.length, asg.filter((t) => OPEN(k(t))).length,
         asg.filter((t) => k(t) === 'blocked').length, asg.filter((t) => overdue.includes(t)).length, fmtDur(avg(res))];
     }).sort((a, b) => b[2] - a[2]), 'No team members yet.'));
   // per customer
-  box.append(table('🤝 By customer', ['Customer', 'Tickets', 'Open', 'Blocked', 'Resolved', 'Projects'],
+  box.append(table('By customer', ['Customer', 'Tickets', 'Open', 'Blocked', 'Resolved', 'Projects'],
     rows(app, c.customers).map((r) => {
       const ts = tickets.filter((t) => linked(t, T('customer')).includes(r.id));
       if (!admin && !ts.length) return null;
-      return [chip(r, '🤝'), ts.filter((t) => (t.createdAt || 0) >= since).length, ts.filter((t) => OPEN(k(t))).length, ts.filter((t) => k(t) === 'blocked').length,
+      return [h('a', { class: 'pcell', href: '#/' + r.id }, r.title || 'Untitled'), ts.filter((t) => (t.createdAt || 0) >= since).length, ts.filter((t) => OPEN(k(t))).length, ts.filter((t) => k(t) === 'blocked').length,
         resolved.filter((t) => ts.includes(t)).length, linked(r, prop(c.customers, 'projects')).length];
     }).filter(Boolean).sort((a, b) => b[2] - a[2]), 'No customers yet.'));
   // per project
   const projs = rows(app, c.projects).filter((p) => admin || linked(p, prop(c.projects, 'members')).includes(meRow?.id));
-  box.append(table('📁 By project', ['Project', 'Progress', 'Open', 'Blocked', 'Overdue', 'Members'],
+  box.append(table('By project', ['Project', 'Progress', 'Open', 'Blocked', 'Overdue', 'Members'],
     projs.map((p) => {
       const ts = tickets.filter((t) => linked(t, T('project')).includes(p.id));
       const live = ts.filter((t) => k(t) !== 'cancelled'), done = live.filter((t) => k(t) === 'done');
-      return [chip(p, '📁'), live.length ? Math.round((done.length / live.length) * 100) + '%' : '–', ts.filter((t) => OPEN(k(t))).length,
+      return [h('a', { class: 'pcell', href: '#/' + p.id }, p.title || 'Untitled'), live.length ? Math.round((done.length / live.length) * 100) + '%' : '–', ts.filter((t) => OPEN(k(t))).length,
         ts.filter((t) => k(t) === 'blocked').length, ts.filter((t) => overdue.includes(t)).length, linked(p, prop(c.projects, 'members')).length];
     }), 'No projects yet.'));
   return box;
@@ -393,8 +425,8 @@ function weeklyChart(tickets) {
   const tbl = h('table', { class: 'crm-table hidden' }, h('thead', {}, h('tr', {}, h('th', {}, 'Week of'), h('th', { class: 'num' }, 'Created'), h('th', { class: 'num' }, 'Resolved'))),
     h('tbody', {}, ...weeks.map((w) => h('tr', {}, h('td', {}, w.label), h('td', { class: 'num' }, String(w.created)), h('td', { class: 'num' }, String(w.resolved))))));
   const toggle = h('button', { class: 'btn small-btn', onclick: () => { tbl.classList.toggle('hidden'); toggle.textContent = tbl.classList.contains('hidden') ? 'Show table' : 'Hide table'; } }, 'Show table');
-  return h('div', { class: 'crm-section viz-root' },
-    h('div', { class: 'crm-chart-head' }, h('h3', {}, '📈 Tickets per week'),
+  return h('section', { class: 'apanel crm-section viz-root' },
+    h('div', { class: 'apanel-h crm-chart-head' }, h('h2', {}, 'Tickets per week'),
       h('div', { class: 'crm-legend' }, h('span', {}, h('i', { class: 'sw s1' }), 'Created'), h('span', {}, h('i', { class: 'sw s2' }), 'Resolved')), toggle),
     h('div', { class: 'crm-chart-wrap' }, svg, tip), tbl);
 }
