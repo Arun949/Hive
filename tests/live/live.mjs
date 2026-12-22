@@ -179,6 +179,16 @@ try {
     const hist = await A.evaluate(async (id) => { try { return { n: (await window.hive.store.adapter.versions(id)).length }; } catch (e) { return { error: e.message }; } }, coPage);
     ok('page history is saved', hist.n > 0, hist.error || hist.n + ' versions');
 
+    // Account area (bottom left): shows the signed-in email; Connections shows team sync on. Never changes the password.
+    try {
+      const acct = (await A.innerText('#accountBtn')).toLowerCase();
+      await A.click('#accountBtn'); await A.click('.popup .mi:has-text("Connections")'); await A.waitForSelector('.conn[data-conn="supabase"]');
+      const sync = await A.innerText('.conn[data-conn="supabase"] .conn-st');
+      const hasPw = await A.$('.acct-nav button:has-text("Password")');
+      await A.keyboard.press('Escape');
+      ok('account area at the bottom left', acct.includes(process.env.HIVE_TEST_EMAIL.toLowerCase().split('@')[0]) && sync === 'Connected' && !!hasPw, 'team sync: ' + sync);
+    } catch (e) { ok('account area at the bottom left', false, e.message.split('\n')[0]); }
+
     // 9. Comments sync between people
     await A.evaluate((id) => window.hive.comments.add(id, { blockId: 'b1', text: 'Automated test comment @hive-test' }), coPage);
     let seen = false;

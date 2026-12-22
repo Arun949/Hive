@@ -1,12 +1,13 @@
 import { Store, LocalAdapter, SupabaseAdapter, uid, CLIENT_ID } from './store.js';
 import { h, esc, textOf, blocksToMd, timeAgo, safeUrl, allBlocks } from './util.js';
-import { menu, modal, closeModal, modalOpen, toast, emojiPicker, textPrompt, confirmBox } from './ui.js';
+import { menu, modal, closeModal, modalOpen, toast, emojiPicker, textPrompt, confirmBox, passwordField } from './ui.js';
 import { Editor, imageFileToSrc } from './editor.js';
 import { filesEnabled, moveImagesToStorage, workerFetch } from './files.js';
 import { Comments } from './comments.js';
 import { AI } from './ai.js';
 import { crm, crmHome, crmStats, recordPanel, renderCrmPane, inCrm, onEdit as crmOnEdit } from './crm.js';
 import { templateChooser, isBlank } from './templates.js';
+import { initAccount, openAccount, displayName } from './account.js';
 import { getIcalUrl, setIcalUrl, loadExternal } from './calsync.js';
 import { DatabaseView, displayText, useStore } from './database.js';
 import { collectFiles, buildPages } from './importer.js';
@@ -46,24 +47,6 @@ const COVERS = [
 ];
 
 
-// password input with a show/hide eye button
-function passwordField(placeholder, autocomplete) {
-  const input = h('input', { type: 'password', placeholder, autocomplete });
-  const eye = h('button', { type: 'button', class: 'pw-eye', title: 'Show password', 'aria-label': 'Show password' });
-  const EYE = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>';
-  const EYE_OFF = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 19c-7 0-11-7-11-7a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 7 11 7a18.5 18.5 0 0 1-2.16 3.19M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
-  eye.innerHTML = EYE;
-  eye.addEventListener('mousedown', (e) => e.preventDefault());
-  eye.addEventListener('click', () => {
-    const show = input.type === 'password';
-    input.type = show ? 'text' : 'password';
-    eye.innerHTML = show ? EYE_OFF : EYE;
-    eye.title = show ? 'Hide password' : 'Show password';
-    eye.setAttribute('aria-label', eye.title);
-    input.focus();
-  });
-  return { input, wrap: h('div', { class: 'pw-wrap' }, input, eye) };
-}
 
 class App {
   store = new Store();
@@ -93,11 +76,6 @@ class App {
     }
     try { await this.store.load(); } catch (e) { return this.fatal('Could not load pages: ' + e.message); }
     this.store.setStatus(adapter.label);
-    if (adapter instanceof SupabaseAdapter) {
-      $('accountBox').classList.remove('hidden');
-      $('accountEmail').textContent = adapter.user.email;
-      $('signOutBtn').onclick = async () => { await this.store.flush(); await adapter.signOut(); location.reload(); };
-    }
     if (!this.store.all().length) this.seed();
     $('wsName').textContent = this.prefs.wsName || 'Hive';
     document.title = this.prefs.wsName || 'Hive';
@@ -110,6 +88,7 @@ class App {
     this.comments = new Comments(this);
     this.ai = new AI(this);
     if (filesEnabled() && adapter instanceof SupabaseAdapter) loadExternal(this).then(() => { if (this.store.get(this.current)?.meetings) this.renderPage(); });
+    initAccount(this);
     this.startPresence();
     this.renderSidebar();
     this.route();
@@ -217,7 +196,7 @@ class App {
     }
   }
   startPresence() {
-    const name = (this.store.userName || ('Guest ' + CLIENT_ID.slice(-3))).split('@')[0];
+    const name = this.store.userName ? displayName(this) : 'Guest ' + CLIENT_ID.slice(-3);
     const colors = ['#ef4444', '#f59e0b', '#10b981', '#0ea5e9', '#8b5cf6', '#ec4899', '#14b8a6'];
     let n = 0; for (const ch of name) n = (n + ch.charCodeAt(0)) % colors.length;
     this.me = { id: CLIENT_ID, name, color: colors[n], page: this.current || '' };
