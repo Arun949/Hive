@@ -3,6 +3,18 @@
 // GET  /f/<key> (public, long-cached; keys are random and unguessable)
 const MAX_BYTES = 10 * 1024 * 1024;
 const TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp' };
+// Attachments, allowed by file extension. No HTML or SVG: they could run scripts from this domain.
+const MAX_FILE_BYTES = 25 * 1024 * 1024;
+const FILE_TYPES = {
+  pdf: 'application/pdf', txt: 'text/plain; charset=utf-8', md: 'text/markdown; charset=utf-8', csv: 'text/csv; charset=utf-8', json: 'application/json',
+  doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ppt: 'application/vnd.ms-powerpoint', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  odt: 'application/vnd.oasis.opendocument.text', ods: 'application/vnd.oasis.opendocument.spreadsheet', odp: 'application/vnd.oasis.opendocument.presentation',
+  rtf: 'application/rtf', zip: 'application/zip', mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', mp4: 'video/mp4', mov: 'video/quicktime',
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', heic: 'image/heic',
+};
+const INLINE_OK = new Set(['pdf', 'txt', 'md', 'csv', 'json', 'mp3', 'm4a', 'wav', 'mp4', 'mov', 'jpg', 'jpeg', 'png', 'gif', 'webp']);
 
 // ---------- helpers shared by the scheduled jobs ----------
 async function supa(env, path, init = {}) {
@@ -258,7 +270,7 @@ export default {
     const cors = {
       'Access-Control-Allow-Origin': allowed.includes(origin) ? origin : (allowed[0] || '*'),
       'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+      'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Filename',
       'Access-Control-Max-Age': '86400',
       Vary: 'Origin',
     };
@@ -282,6 +294,22 @@ export default {
       return json({ url: `${url.origin}/f/${key}` });
     }
 
+    if (req.method === 'POST' && url.pathname === '/upload-file') {
+      if (allowed.length && !allowed.includes(origin)) return json({ error: 'origin not allowed' }, 403);
+      const user = await signedInUser(req, env);
+      if (!user) return json({ error: 'sign in first' }, 401);
+      let name = ''; try { name = decodeURIComponent(req.headers.get('X-Filename') || ''); } catch {}
+      name = name.replace(/[\\/\u0000-\u001f"<>|:*?]+/g, '_').trim().slice(0, 150) || 'file';
+      const ext = (name.match(/\.([a-z0-9]{1,5})$/i) || [])[1]?.toLowerCase();
+      if (!ext || !FILE_TYPES[ext]) return json({ error: 'this file type is not allowed (use PDF, Word, Excel, PowerPoint, OpenDocument, CSV, text, ZIP, audio or video)' }, 415);
+      const body = await req.arrayBuffer();
+      if (body.byteLength > MAX_FILE_BYTES) return json({ error: 'file is larger than 25 MB' }, 413);
+      const d = new Date();
+      const key = `files/${d.getUTCFullYear()}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${crypto.randomUUID()}.${ext}`;
+      const disp = `${INLINE_OK.has(ext) ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(name)}`;
+      await env.BUCKET.put(key, body, { httpMetadata: { contentType: FILE_TYPES[ext], contentDisposition: disp, cacheControl: 'public, max-age=31536000, immutable' }, customMetadata: { by: user.email || user.id, name } });
+      return json({ url: `${url.origin}/f/${key}`, name, size: body.byteLength, type: FILE_TYPES[ext].split(';')[0] });
+    }
     if (req.method === 'GET' && url.pathname.startsWith('/f/')) {
       const cache = caches.default;
       const hit = await cache.match(req);
@@ -293,6 +321,8 @@ export default {
       headers.set('ETag', obj.httpEtag);
       headers.set('Cache-Control', 'public, max-age=31536000, immutable');
       headers.set('X-Content-Type-Options', 'nosniff');
+      if (!url.pathname.endsWith('.pdf')) headers.set('Content-Security-Policy', "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox"); // files can never run scripts (PDF viewers break under sandbox; PDFs can't run page scripts anyway)
+      headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
       const res = new Response(obj.body, { headers });
       ctx.waitUntil(cache.put(req, res.clone()));
       return res;

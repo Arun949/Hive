@@ -71,3 +71,23 @@ export async function moveImagesToStorage(store, onProgress = () => {}) {
   await store.flush?.();
   return { total: jobs.length, failed, savedBytes: Math.round(saved * 0.75) };
 }
+
+// Attachments (PDF, Office files, CSV…). Returns { url, name, size, type }.
+export const FILE_ACCEPT = '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.rtf,.txt,.md,.csv,.json,.zip,.mp3,.m4a,.wav,.mp4,.mov';
+export async function uploadFile(file) {
+  if (!filesEnabled()) throw new Error('File attachments need the shared Hive file storage.');
+  if (file.size > 25 * 1024 * 1024) throw new Error('“' + file.name + '” is larger than 25 MB.');
+  let res;
+  try {
+    res = await fetch(cfg().filesUrl.replace(/\/$/, '') + '/upload-file', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream', 'X-Filename': encodeURIComponent(file.name), Authorization: 'Bearer ' + (await token()) },
+      body: file,
+    });
+  } catch { throw new Error('Could not reach the file storage. If this keeps happening, the Hive Worker needs its latest code (cloudflare/worker.js).'); }
+  const out = await res.json().catch(() => ({}));
+  if (res.status === 404) throw new Error('The Hive Worker needs its latest code (cloudflare/worker.js) for attachments.');
+  if (!res.ok || !out.url) throw new Error(out.error || 'upload failed (' + res.status + ')');
+  return out;
+}
+export const fmtSize = (n = 0) => (n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + ' MB');

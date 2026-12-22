@@ -1,5 +1,5 @@
 import { uid } from './store.js';
-import { storeImage } from './files.js';
+import { storeImage, uploadFile, fmtSize, FILE_ACCEPT, filesEnabled } from './files.js';
 import { h, esc, sanitize, textOf, safeUrl, mdToBlocks, colorNames, COLORS } from './util.js';
 import { menu, emojiPicker, textPrompt, toast } from './ui.js';
 import { DatabaseView } from './database.js';
@@ -19,7 +19,9 @@ export const TYPES = {
   divider: { label: 'Divider', icon: '—', kw: 'line hr separator' },
   image: { label: 'Image', icon: '🖼', kw: 'picture photo upload' },
   table: { label: 'Table', icon: '▦', kw: 'grid rows columns simple table' },
+  file: { label: 'File', icon: '📎', kw: 'attachment upload pdf word excel powerpoint document doc docx xlsx pptx csv zip audio video' },
 };
+const UPLOADING = new Set(); // file blocks being uploaded from this browser
 const STRUCTURAL = new Set(['dbview', 'columns']);
 // events inside an inline database or a column belong to that part, not to this editor
 const ISOLATE = ['input', 'keydown', 'paste', 'click', 'dragstart', 'dragover', 'drop', 'dragend'];
@@ -188,6 +190,7 @@ export class Editor {
         break;
       case 'divider': el.append(h('hr')); break;
       case 'image': el.append(this.renderImage(b)); break;
+      case 'file': el.append(this.renderFile(b)); break;
       case 'table': el.append(this.renderTable(b)); break;
       case 'page': {
         const p = this.store.get(b.pageId);
@@ -265,6 +268,60 @@ export class Editor {
       h('button', { onclick: () => { if (b.rows[0].length > 1) { b.rows.forEach((r) => r.pop()); this.save(); this.render(); } } }, '− Column'),
       h('button', { onclick: () => { b.header = b.header === false; this.save(); this.render(); } }, b.header === false ? 'Header row: off' : 'Header row: on'));
     return h('div', { style: 'flex:1;min-width:0' }, h('div', { class: 'tblk-wrap' }, table), tools);
+  }
+
+  renderFile(b) {
+    if (b.uploading && !UPLOADING.has(b.id)) return h('div', { class: 'file-card empty' }, h('span', { class: 'file-ic' }, '⚠'), h('div', { class: 'file-meta' }, h('div', { class: 'file-name' }, b.name), h('div', { class: 'file-sub' }, 'Upload did not finish. Delete this block and attach the file again.')));
+    if (b.uploading) return h('div', { class: 'file-card uploading' }, h('span', { class: 'file-ic' }, '⏳'), h('div', { class: 'file-meta' }, h('div', { class: 'file-name' }, b.name), h('div', { class: 'file-sub' }, 'Uploading… ' + fmtSize(b.size))));
+    if (!b.src) {
+      const pick = h('input', { type: 'file', accept: FILE_ACCEPT, multiple: true, class: 'hidden' });
+      pick.addEventListener('change', () => { if (pick.files.length) this.attachFiles([...pick.files], b.id, true); });
+      return h('div', { class: 'file-card empty', onclick: () => pick.click() }, h('span', { class: 'file-ic' }, '📎'),
+        h('div', { class: 'file-meta' }, h('div', { class: 'file-name' }, 'Attach a file'), h('div', { class: 'file-sub' }, 'PDF, Word, Excel, PowerPoint, CSV, ZIP, audio or video · up to 25 MB · or drop files on the page')), pick);
+    }
+    const ext = (b.name.match(/\.(\w+)$/) || [])[1]?.toLowerCase() || '';
+    const icon = { pdf: '📕', doc: '📘', docx: '📘', odt: '📘', rtf: '📘', xls: '📗', xlsx: '📗', ods: '📗', csv: '📗', ppt: '📙', pptx: '📙', odp: '📙', zip: '🗜', mp3: '🎵', m4a: '🎵', wav: '🎵', mp4: '🎬', mov: '🎬' }[ext] || '📄';
+    const url = safeUrl(b.src);
+    const box = h('div', { class: 'file-wrap' });
+    const card = h('div', { class: 'file-card' }, h('span', { class: 'file-ic' }, icon),
+      h('div', { class: 'file-meta' }, h('a', { class: 'file-name', href: url, target: '_blank', rel: 'noopener' }, b.name), h('div', { class: 'file-sub' }, [ext.toUpperCase(), fmtSize(b.size)].filter(Boolean).join(' · '))),
+      ext === 'pdf' ? h('button', { class: 'btn', onclick: () => { b.preview = !b.preview; this.save(); this.render(); } }, b.preview ? 'Hide preview' : 'Preview') : null,
+      h('a', { class: 'btn', href: url, target: '_blank', rel: 'noopener', download: b.name }, '⬇ Open'));
+    box.append(card);
+    if (ext === 'pdf' && b.preview) box.append(h('iframe', { class: 'file-preview', src: url, title: b.name, loading: 'lazy' }));
+    if (['mp3', 'm4a', 'wav'].includes(ext)) box.append(h('audio', { controls: true, preload: 'none', src: url, class: 'file-media' }));
+    if (['mp4', 'mov'].includes(ext)) box.append(h('video', { controls: true, preload: 'metadata', src: url, class: 'file-media' }));
+    return box;
+  }
+  // Upload files and put a file block (or image block) for each after `afterId`.
+  async attachFiles(files, afterId, replaceEmpty = false) {
+    if (!filesEnabled()) { toast('File attachments need the shared Hive file storage.'); return; }
+    let prev = afterId;
+    for (const f of files) {
+      if (f.type.startsWith('image/') && !/heic/i.test(f.type)) {
+        const src = await imageFileToSrc(f);
+        const nb = this.insertAfter(prev, { type: 'image', src }, false); prev = nb.id; continue;
+      }
+      let b;
+      const cur = this.blocks.find((x) => x.id === prev);
+      if (replaceEmpty && cur && (cur.type === 'file' && !cur.src || cur.type === 'p' && !textOf(cur.html).trim())) { b = cur; b.type = 'file'; b.html = ''; replaceEmpty = false; }
+      else { b = { id: uid(), type: 'file', html: '' }; this.blocks.splice(this.idx(prev) + 1, 0, b); }
+      Object.assign(b, { name: f.name, size: f.size, uploading: true });
+      UPLOADING.add(b.id);
+      prev = b.id;
+      this.render();
+      try {
+        const out = await uploadFile(f);
+        Object.assign(b, { src: out.url, name: out.name, size: out.size, mime: out.type });
+        delete b.uploading; UPLOADING.delete(b.id);
+        this.save();
+      } catch (e) {
+        toast(e.message, 5000); UPLOADING.delete(b.id);
+        const i = this.idx(b.id); if (i >= 0) this.blocks.splice(i, 1);
+        if (!this.blocks.length) this.blocks.push({ id: uid(), type: 'p', html: '' });
+      }
+      this.render();
+    }
   }
 
   renderImage(b) {
@@ -350,7 +407,14 @@ export class Editor {
       const r = blk.getBoundingClientRect();
       blk.classList.add(e.clientY < r.top + r.height / 2 ? 'drop-above' : 'drop-below');
     });
+    w.addEventListener('dragover', (e) => { if (!dragId && e.dataTransfer?.types?.includes('Files')) e.preventDefault(); });
     w.addEventListener('drop', (e) => {
+      if (!dragId && e.dataTransfer?.files?.length) {
+        e.preventDefault();
+        const blk = e.target.closest('.block');
+        this.attachFiles([...e.dataTransfer.files], blk?.dataset.id || this.blocks.at(-1)?.id);
+        return;
+      }
       if (!dragId) return;
       e.preventDefault();
       const blk = e.target.closest('.block');
@@ -519,6 +583,8 @@ export class Editor {
       this.insertAfter(b.id, { type: 'image', src }, false);
       return;
     }
+    const files = [...(e.clipboardData?.files || [])];
+    if (files.length) { e.preventDefault(); this.attachFiles(files, b.id); return; }
     const text = e.clipboardData.getData('text/plain');
     e.preventDefault();
     if (!text) return;
@@ -638,7 +704,8 @@ export class Editor {
       if (empty) this.setType(b, type);
       else this.insertAfter(b.id, { type });
       if (type === 'divider') this.insertAfter(b.id, { type: 'p' });
-      if (type === 'image') this.render();
+      if (type === 'image' || type === 'file') this.render();
+      if (type === 'file') { const nb = empty ? b : this.blocks[this.idx(b.id) + 1]; setTimeout(() => this.el(nb?.id)?.querySelector('.file-card.empty input')?.click(), 0); }
     } else {
       this.insertAfter(b.id, { type, icon: type === 'callout' ? '💡' : undefined });
     }

@@ -200,6 +200,7 @@ export function blocksToMd(blocks, getTitle = () => '') {
       case 'toggle': return `<details>\n<summary>${md}</summary>\n\n${htmlToMd(b.body || '')}\n</details>`;
       case 'image': return `![${textOf(b.caption || '')}](${b.src && b.src.startsWith('data:') ? 'embedded-image' : b.src})`;
       case 'page': return `[${getTitle(b.pageId)}](#${b.pageId})`;
+      case 'file': return `[📎 ${b.name || 'file'}](${b.src || ''})`;
       case 'dbview': return `[▦ ${getTitle(b.pageId)}](#${b.pageId})`;
       case 'columns': return (b.cols || []).map((c) => blocksToMd(c, getTitle)).filter(Boolean).join('\n\n');
       case 'table': return (b.rows || []).map((r, i) => '| ' + r.map((c) => htmlToMd(c).replace(/\|/g, '\\|').replace(/\n/g, ' ')).join(' | ') + ' |' + (i === 0 ? '\n|' + r.map(() => ' --- |').join('') : '')).join('\n');
