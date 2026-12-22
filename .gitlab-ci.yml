@@ -1,0 +1,72 @@
+# Hive on GitLab: publishes the site with GitLab Pages, then tests the live copy.
+#
+#   pages      copies the site files to public/ (there is no build step) and publishes them from main
+#   live-test  signs in to the published site as the test user (tests/live/live.mjs)
+#
+# live-test runs after each publish, on a pipeline schedule, and on demand (Build > Pipelines > New pipeline).
+#
+# Settings > CI/CD > Variables:
+#   HIVE_TEST_EMAIL, HIVE_TEST_PASSWORD  the test user (masked and protected)
+#   HIVE_URL                             only with a custom domain, e.g. https://hive.example.com/
+# Settings > General > Visibility: set Pages to "Everyone", or visitors must sign in to GitLab first.
+
+stages: [deploy, test]
+
+workflow:
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+
+variables:
+  NODE_IMAGE: node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
+  # Keep the version the same as "playwright" in tests/live/package.json.
+  PLAYWRIGHT_IMAGE: mcr.microsoft.com/playwright:v1.49.1-noble@sha256:70e367e0cbf60340a5b5fd562f6247a34eb3196efab9f88a3dd56482d9fe09d2
+
+pages:
+  stage: deploy
+  image: $NODE_IMAGE
+  script:
+    # Only what the browser needs. Add new top-level site files here.
+    - mkdir public
+    - cp -r index.html styles.css config.js sw.js manifest.webmanifest js assets vendor public/
+    # live-test waits for this file, so it never tests the previous version.
+    - echo "$CI_COMMIT_SHA" > public/version.txt
+  artifacts:
+    paths: [public]
+    expire_in: 1 week
+  environment:
+    name: production
+    url: $CI_PAGES_URL
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push"
+      changes: [index.html, styles.css, config.js, sw.js, manifest.webmanifest, js/**/*, assets/**/*, vendor/**/*, .gitlab-ci.yml]
+    - if: $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api"
+
+live-test:
+  stage: test
+  image: $PLAYWRIGHT_IMAGE
+  timeout: 15 minutes
+  resource_group: live-test
+  script:
+    - export HIVE_URL="${HIVE_URL:-$CI_PAGES_URL}"
+    - export HIVE_URL="${HIVE_URL%/}/"
+    - |
+      if [ "$CI_PIPELINE_SOURCE" != "schedule" ]; then
+        for i in $(seq 1 30); do
+          live=$(curl -fsS "${HIVE_URL}version.txt?t=$i" || true)
+          [ "$live" = "$CI_COMMIT_SHA" ] && break
+          [ "$i" = 30 ] && { echo "This version is not live at $HIVE_URL after 5 minutes. Is Pages set to Everyone?"; exit 1; }
+          sleep 10
+        done
+      fi
+    - cd tests/live
+    - npm install --no-audit --no-fund
+    - node live.mjs
+  artifacts:
+    when: always
+    paths: [tests/live/shots]
+    expire_in: 1 week
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "push"
+      changes: [index.html, styles.css, config.js, sw.js, manifest.webmanifest, js/**/*, assets/**/*, vendor/**/*, .gitlab-ci.yml]
+    - if: $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api"

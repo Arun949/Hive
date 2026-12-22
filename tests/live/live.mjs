@@ -1,4 +1,4 @@
-// Automated check of the LIVE Hive site. Runs in GitHub Actions (see .github/workflows/live-test.yml).
+// Automated check of the LIVE Hive site. Runs in GitHub Actions (.github/workflows/live-test.yml) and GitLab CI (.gitlab-ci.yml).
 // Without HIVE_TEST_EMAIL / HIVE_TEST_PASSWORD it only checks that the site loads cleanly.
 // With them it signs in twice (two browsers), starts a call, checks video + chat + Add people,
 // then deletes the test meeting it created.
@@ -100,7 +100,7 @@ try {
       await t('cal', () => workerFetch('/calendar/link'));
       if (sendMail) await t('mail', () => workerFetch('/notify/test', { method: 'POST' }));
       return out;
-    }, process.env.GITHUB_EVENT_NAME !== 'schedule');
+    }, ![process.env.GITHUB_EVENT_NAME, process.env.CI_PIPELINE_SOURCE].includes('schedule'));
     if (!extras.skipped) {
       if (extras.cal?.url) { try { const r = await fetch(extras.cal.url); extras.ics = { status: r.status, ok: (await r.text()).startsWith('BEGIN:VCALENDAR') }; } catch (e) { extras.ics = { status: e.message }; } } // like a calendar app would, not from the page
       ok('nightly backup can run (service key works)', !!extras.backup?.ok, extras.backup?.result || extras.backup?.error || '');
