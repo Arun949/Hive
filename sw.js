@@ -1,6 +1,6 @@
 // Hive service worker: lets Hive install as an app and open offline.
 // Network first (so updates show right away), cached copy when offline.
-const CACHE = 'hive-v9';
+const CACHE = 'hive-v10';
 const SHELL = ['./', 'index.html', 'styles.css', 'config.js', 'js/app.js', 'js/store.js', 'js/util.js', 'js/ui.js', 'js/editor.js', 'js/database.js',
   'js/meetings.js', 'js/importer.js', 'js/files.js', 'js/comments.js', 'js/templates.js', 'js/calsync.js', 'js/ai.js', 'js/formula.js', 'js/crm.js', 'js/account.js', 'vendor/supabase.js', 'assets/logo.svg', 'manifest.webmanifest'];
 

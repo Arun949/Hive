@@ -589,3 +589,12 @@ html.dark .viz-root { --series-1: #338ced; --series-2: #e76624; --grid: rgba(255
 .crm-table .num { text-align: right; font-variant-numeric: tabular-nums; }
 .small-btn { font-size: 12px; padding: 2px 8px; }
 .acct-pane input { width: 100%; box-sizing: border-box; }
+/* repeating meetings / stand-ups */
+.team-pick { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 6px; }
+.tp-chip { font-size: 12px; padding: 3px 10px; border-radius: 12px; border: 1px solid var(--border); color: var(--text); background: var(--bg); }
+.tp-chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.tp-chip.tp-all { border-style: dashed; color: var(--muted); }
+.meet-series { display: flex; align-items: center; gap: 10px; margin-top: 6px; color: var(--muted); font-size: 13px; }
+.mh-bar.su { background: #8b5cf6 !important; }
+.mh-perm { display: flex; align-items: center; gap: 6px; margin-top: 14px; font-size: 13px; flex-wrap: wrap; }
+.mh-series .mh-ev { margin-bottom: 6px; }

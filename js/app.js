@@ -5,13 +5,13 @@ import { Editor, imageFileToSrc } from './editor.js';
 import { filesEnabled, moveImagesToStorage, workerFetch } from './files.js';
 import { Comments } from './comments.js';
 import { AI } from './ai.js';
-import { crm, crmHome, crmStats, recordPanel, renderCrmPane, inCrm, onEdit as crmOnEdit } from './crm.js';
+import { crm, isAdmin as isAdminUser, crmHome, crmStats, recordPanel, renderCrmPane, inCrm, onEdit as crmOnEdit } from './crm.js';
 import { templateChooser, isBlank } from './templates.js';
 import { initAccount, openAccount, displayName } from './account.js';
 import { getIcalUrl, setIcalUrl, loadExternal } from './calsync.js';
 import { DatabaseView, displayText, useStore } from './database.js';
 import { collectFiles, buildPages } from './importer.js';
-import { meetingsDb, isMeeting, meetingCard, scheduleDialog, startInstant, openCall, upcoming, reminderDialog, reminderCard, isReminder, ensureTypeProp, startReminderWatch } from './meetings.js';
+import { meetingsDb, isMeeting, meetingCard, scheduleDialog, startInstant, openCall, upcoming, reminderDialog, reminderCard, isReminder, ensureTypeProp, startReminderWatch, fillSeries, canSchedule, repeatLabel, stopSeries, attendeeNames } from './meetings.js';
 
 const $ = (id) => document.getElementById(id);
 const CFG_KEY = 'hive:config';
@@ -89,6 +89,8 @@ class App {
     this.ai = new AI(this);
     if (filesEnabled() && adapter instanceof SupabaseAdapter) loadExternal(this).then(() => { if (this.store.get(this.current)?.meetings) this.renderPage(); });
     initAccount(this);
+    try { fillSeries(this); } catch (e) { console.warn(e); }
+    setInterval(() => { try { if (fillSeries(this)) this.renderSidebar(); } catch (e) { console.warn(e); } }, 3600e3);
     this.startPresence();
     this.renderSidebar();
     this.route();
@@ -350,11 +352,11 @@ class App {
         h('span', { class: 'tt' }, h('div', {}, r.title || 'Meeting'), h('div', { style: 'font-size:11px;color:var(--muted)' }, live ? 'In progress · join' : label))));
     });
     const mdb = meetingsDb(this, false);
-    const notes = mdb ? this.store.children(mdb.id).filter((r) => !isReminder(this, r)).filter((r) => r.meeting?.endedAt || (r.blocks || []).some((b) => b.html)).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 12) : [];
+    const notes = mdb ? this.store.children(mdb.id).filter((r) => !isReminder(this, r)).filter((r) => r.meeting?.endedAt || (r.series ? (r.updatedAt || 0) - (r.createdAt || 0) > 5000 : (r.blocks || []).some((b) => b.html))).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 12) : [];
     $('notesList').innerHTML = '';
     if (!notes.length) $('notesList').append(h('div', { class: 'tree-empty' }, 'Notes appear here after meetings'));
     notes.forEach((r) => $('notesList').append(h('div', { class: 'tree-row' + (r.id === this.current ? ' active' : ''), onclick: () => this.go(r.id) },
-      h('span', { class: 'ti' }, r.icon || '📝'), h('span', { class: 'tt' }, r.title || 'Meeting'))));
+      h('span', { class: 'ti' }, r.icon || '📝'), h('span', { class: 'tt' }, (r.title || 'Meeting') + (r.series ? ' · ' + new Date(r.id.slice(-8).replace(/(\d{4})(\d\d)(\d\d)/, '$1-$2-$3') + 'T00:00').toLocaleDateString([], { day: 'numeric', month: 'short' }) : '')))));
   }
   treeNode(p, depth, flat = false) {
     const wrap = h('div');
@@ -526,7 +528,7 @@ class App {
         h('div', { class: 'mh-bar' }),
         h('div', { class: 'mh-ev-body', onclick: () => this.go(r.id) },
           h('div', { class: 'mh-ev-t' }, r.title || 'Meeting'),
-          h('div', { class: 'mh-ev-s' }, (today ? 'Today' : i.start.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })) + ' · ' + i.start.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '–' + i.end.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + (i.attendees ? ' · ' + i.attendees : ''))),
+          h('div', { class: 'mh-ev-s' }, (today ? 'Today' : i.start.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })) + ' · ' + i.start.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '–' + i.end.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + (i.attendees ? ' · ' + attendeeNames(this, i.attendees).join(', ') : ''))),
         h('button', { class: 'btn' + (live ? ' primary' : ''), onclick: () => this.go(r.id, { call: true }) }, live ? 'Join' : 'Start')));
     });
     return h('div', {},
@@ -537,11 +539,32 @@ class App {
           h('div', { class: 'mh-left-t' }, 'Meet by video inside Hive. Notes are taken for you.'),
           h('div', { class: 'btn-row', style: 'justify-content:center' },
             h('button', { class: 'btn primary', onclick: () => startInstant(this) }, 'Start a meeting now'),
-            h('button', { class: 'btn', onclick: () => scheduleDialog(this) }, 'Schedule'),
+            canSchedule(this) ? h('button', { class: 'btn', onclick: () => scheduleDialog(this) }, 'Schedule') : null,
+            canSchedule(this) ? h('button', { class: 'btn', onclick: () => scheduleDialog(this, { standup: true }) }, '🧍 Daily stand-up') : null,
             h('button', { class: 'btn', onclick: () => reminderDialog(this) }, '🔔 Reminder'),
             h('button', { class: 'btn', onclick: () => this.openCalendar() }, '📆 Calendar'))),
         list),
+      this.seriesPanel(),
       h('div', { class: 'mh-label', style: 'margin-top:22px' }, this.wantView === 'calendar' ? '📆 Calendar · click a day to add a meeting or reminder' : '📝 Meeting notes'));
+  }
+  seriesPanel() {
+    const db = meetingsDb(this, false);
+    const list = (db?.series || []).filter((sr) => !sr.stopped);
+    const box = h('div', { class: 'mh-series' });
+    if (list.length) {
+      box.append(h('div', { class: 'mh-label', style: 'margin-top:22px' }, '🔁 Repeating meetings'));
+      list.forEach((sr) => box.append(h('div', { class: 'mh-ev' }, h('div', { class: 'mh-bar' + (sr.standup ? ' su' : '') }),
+        h('div', { class: 'mh-ev-body' }, h('div', { class: 'mh-ev-t' }, (sr.standup ? '🧍 ' : '🎥 ') + (sr.title || 'Meeting')),
+          h('div', { class: 'mh-ev-s' }, repeatLabel(sr) + ' · ' + sr.duration + ' min' + (sr.attendees ? ' · ' + sr.attendees.split(/[,;]+/).length + ' people' : ''))),
+        canSchedule(this) ? h('button', { class: 'btn small-btn', onclick: () => { if (!confirm('Stop repeating "' + (sr.title || 'Meeting') + '"? Future meetings without notes are removed.')) return; stopSeries(this, sr); this.renderPage(); this.renderSidebar(); } }, 'Stop') : null)));
+    }
+    // who may schedule (admins decide; only shown when roles exist)
+    if (db && crm(this) && isAdminUser(this)) {
+      const every = db.scheduleBy === 'everyone';
+      box.append(h('div', { class: 'mh-perm' }, h('span', { class: 'muted' }, 'Who can schedule meetings:'),
+        ...[['admins', 'Admins only'], ['everyone', 'Everyone']].map(([k, l]) => h('button', { class: 'view-tab' + ((every ? 'everyone' : 'admins') === k ? ' active' : ''), onclick: () => { db.scheduleBy = k; this.store.touch(db.id); this.renderPage(); } }, l))));
+    }
+    return box;
   }
   rowProps(row) {
     const db = this.store.get(row.parentId);

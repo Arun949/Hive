@@ -3,6 +3,7 @@ import { uid, defaultDb } from './store.js';
 import { h, esc, textOf, fmtDate } from './util.js';
 import { modal, closeModal, toast } from './ui.js';
 import { SupabaseAdapter } from './store.js';
+import { crm, isAdmin, prop as crmProp } from './crm.js';
 
 /* ---------------- Meetings database ---------------- */
 export function meetingsDb(app, create = true) {
@@ -70,18 +71,111 @@ const hhmm = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 const utcStamp = (d) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
 export const joinLink = (id) => location.origin + location.pathname + '#/call/' + id;
 
-function createMeeting(app, { title, date, time, duration, attendees, agenda }) {
+function createMeeting(app, { title, date, time, duration, attendees, agenda, standup = false, id, series, createdBy }) {
   const db = meetingsDb(app);
   ensureTypeProp(app);
   const props = { [propId(db, 'Date')]: date, [propId(db, 'Time')]: time, [propId(db, 'Duration (min)')]: duration, [propId(db, 'Attendees')]: attendees, [propId(db, 'Status')]: optId(db, 'Status', 'Scheduled'), [propId(db, 'Type')]: optId(db, 'Type', 'Meeting') };
-  const blocks = [{ id: uid(), type: 'h2', html: 'Agenda' }];
+  const blocks = [];
   const items = (agenda || '').split('\n').map((s) => s.trim()).filter(Boolean);
-  (items.length ? items : ['']).forEach((a) => blocks.push({ id: uid(), type: 'bullet', html: esc(a) }));
-  blocks.push({ id: uid(), type: 'h2', html: 'Notes' }, { id: uid(), type: 'p', html: '' });
-  return app.store.create({ parentId: db.id, title: title || 'Meeting', icon: '🎥', props, blocks, createdBy: app.store.userName || '' });
+  if (standup) {
+    if (items.length) { blocks.push({ id: uid(), type: 'h2', html: 'Agenda' }); items.forEach((a) => blocks.push({ id: uid(), type: 'bullet', html: esc(a) })); }
+    blocks.push({ id: uid(), type: 'h2', html: 'Stand-up notes' });
+    const people = attendeeNames(app, attendees);
+    (people.length ? people : ['Everyone']).forEach((n) => blocks.push({ id: uid(), type: 'h3', html: esc(n) },
+      { id: uid(), type: 'bullet', html: '<b>Yesterday:</b> ' }, { id: uid(), type: 'bullet', html: '<b>Today:</b> ' }, { id: uid(), type: 'bullet', html: '<b>Blockers:</b> ' }));
+    blocks.push({ id: uid(), type: 'h2', html: 'Action items' }, { id: uid(), type: 'todo', html: '', checked: false });
+  } else {
+    blocks.push({ id: uid(), type: 'h2', html: 'Agenda' });
+    (items.length ? items : ['']).forEach((a) => blocks.push({ id: uid(), type: 'bullet', html: esc(a) }));
+    blocks.push({ id: uid(), type: 'h2', html: 'Notes' }, { id: uid(), type: 'p', html: '' });
+  }
+  return app.store.create({ ...(id ? { id } : {}), ...(series ? { series } : {}), parentId: db.id, title: title || 'Meeting', icon: standup ? '🧍' : '🎥', props, blocks, createdBy: createdBy ?? (app.store.userName || '') });
 }
 
-export function scheduleDialog(app, { instant = false, day = null } = {}) {
+/* ---------------- Who may schedule, team picker, repeating meetings ---------------- */
+// Admins schedule meetings for the team. An admin can switch this to "everyone" (stored on the Meetings database).
+export function canSchedule(app) {
+  const c = crm(app); if (!c) return true; // no CRM / roles yet
+  return isAdmin(app) || meetingsDb(app, false)?.scheduleBy === 'everyone';
+}
+function teamPeople(app) {
+  const c = crm(app); if (!c) return [];
+  const em = crmProp(c.team, 'email');
+  return app.store.children(c.team.id).filter((r) => !app.store.isTrashed(r)).map((r) => ({ name: r.title || 'Untitled', email: String(r.props?.[em?.id] || '').trim() }));
+}
+export function attendeeNames(app, attendees) {
+  const team = teamPeople(app);
+  return String(attendees || '').split(/[,;]+/).map((x) => x.trim()).filter(Boolean).map((x) => team.find((t) => t.email && t.email.toLowerCase() === x.toLowerCase())?.name || x);
+}
+const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+export const REPEATS = [['none', 'Does not repeat'], ['weekdays', 'Every weekday (Mon–Fri)'], ['daily', 'Every day'], ['weekly', 'Every week'], ['biweekly', 'Every 2 weeks']];
+export function repeatLabel(sr) {
+  const t = sr.time ? ' at ' + sr.time : '';
+  const wd = DAY_NAMES[new Date(sr.start + 'T00:00').getDay()];
+  return ({ weekdays: 'Every weekday', daily: 'Every day', weekly: 'Every ' + wd, biweekly: 'Every other ' + wd })[sr.repeat] + t + (sr.until ? ' until ' + fmtDate(sr.until) : '');
+}
+const AHEAD_DAYS = 14;
+function occurs(sr, d) {
+  const ds = isoDate(d);
+  if (ds < sr.start || (sr.until && ds > sr.until) || (sr.skip || []).includes(ds)) return false;
+  const dow = d.getDay(), days = Math.round((new Date(ds + 'T00:00') - new Date(sr.start + 'T00:00')) / 864e5);
+  if (sr.repeat === 'daily') return true;
+  if (sr.repeat === 'weekdays') return dow >= 1 && dow <= 5;
+  if (sr.repeat === 'weekly') return days % 7 === 0;
+  if (sr.repeat === 'biweekly') return days % 14 === 0;
+  return false;
+}
+// Repeating meetings are kept as a rule on the Meetings database; each occurrence for the next two weeks is a normal
+// meeting page (so calendar, email reminders and the calendar feed work unchanged). Ids are fixed per day, so two
+// browsers creating the same occurrence at once end up with one page.
+export function fillSeries(app) {
+  const db = meetingsDb(app, false); if (!db?.series?.length) return 0;
+  let made = 0;
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  for (const sr of db.series) {
+    if (sr.stopped) continue;
+    for (let i = 0; i <= AHEAD_DAYS; i++) {
+      const d = new Date(today.getTime() + i * 864e5);
+      if (!occurs(sr, d)) continue;
+      const id = 'ms' + sr.id + isoDate(d).replace(/-/g, '');
+      if (app.store.get(id)) continue;
+      createMeeting(app, { ...sr, date: isoDate(d), id, series: sr.id, createdBy: sr.createdBy });
+      made++;
+    }
+  }
+  return made;
+}
+export function seriesOf(app, row) { return row?.series ? (meetingsDb(app, false)?.series || []).find((x) => x.id === row.series) : null; }
+export function stopSeries(app, sr) {
+  const db = meetingsDb(app, false); if (!db) return;
+  sr.stopped = true; sr.until = isoDate(new Date());
+  app.store.touch(db.id);
+  // remove future occurrences that nobody has written in yet
+  const today = isoDate(new Date());
+  app.store.children(db.id).filter((r) => r.series === sr.id && !app.store.isTrashed(r) && meetingInfo(app, r).date > today && !r.comments?.length && (r.updatedAt || 0) - (r.createdAt || 0) < 5000).forEach((r) => app.store.trash?.(r.id));
+}
+function teamPicker(app, input) {
+  const team = teamPeople(app).filter((t) => t.email);
+  if (!team.length) return null;
+  const sel = () => new Set(input.value.split(/[,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean));
+  const box = h('div', { class: 'team-pick' });
+  const draw = () => {
+    const s0 = sel(); box.innerHTML = '';
+    box.append(h('button', { type: 'button', class: 'tp-chip tp-all', onclick: () => { const others = input.value.split(/[,;]+/).map((x) => x.trim()).filter((x) => x && !team.some((t) => t.email.toLowerCase() === x.toLowerCase())); input.value = [...team.map((t) => t.email), ...others].join(', '); draw(); } }, 'Whole team'));
+    team.forEach((t) => box.append(h('button', { type: 'button', class: 'tp-chip' + (s0.has(t.email.toLowerCase()) ? ' on' : ''), title: t.email, onclick: () => {
+      const list = input.value.split(/[,;]+/).map((x) => x.trim()).filter(Boolean);
+      const i = list.findIndex((x) => x.toLowerCase() === t.email.toLowerCase());
+      if (i >= 0) list.splice(i, 1); else list.push(t.email);
+      input.value = list.join(', '); draw();
+    } }, t.name)));
+  };
+  input.addEventListener('input', draw);
+  draw();
+  return box;
+}
+
+export function scheduleDialog(app, { instant = false, day = null, standup = false } = {}) {
+  if (!instant && !canSchedule(app)) { toast('Only admins can schedule meetings. You can still start a meeting now.'); return; }
   const now = new Date();
   now.setMinutes(Math.ceil(now.getMinutes() / 15) * 15, 0, 0);
   if (day) { const [y, mo, d] = day.split('-').map(Number); now.setFullYear(y, mo - 1, d); if (day !== isoDate(new Date())) now.setHours(10, 0, 0, 0); }
@@ -92,16 +186,38 @@ export function scheduleDialog(app, { instant = false, day = null } = {}) {
     ...[15, 30, 45, 60, 90, 120].map((m) => h('option', { value: m, selected: m === 30 }, m + ' min')));
   const who = h('input', { type: 'text', placeholder: 'Names or emails, comma separated' });
   const agenda = h('textarea', { rows: 4, placeholder: 'One agenda item per line' });
+  const fld = 'padding:8px;border:1px solid var(--border);border-radius:6px;background:var(--bg-soft)';
+  const repeat = h('select', { style: fld }, ...REPEATS.map(([k, l]) => h('option', { value: k, selected: k === (standup ? 'weekdays' : 'none') }, l)));
+  const until = h('input', { type: 'date', style: fld });
+  const kind = h('select', { style: fld }, h('option', { value: 'meeting' }, 'Meeting'), h('option', { value: 'standup', selected: standup }, 'Stand-up (yesterday / today / blockers notes)'));
+  const untilWrap = h('div', {}, h('label', {}, 'Until (optional)'), until);
+  const syncRepeat = () => untilWrap.classList.toggle('hidden', repeat.value === 'none');
+  repeat.onchange = syncRepeat; syncRepeat();
+  if (standup) { title.value = 'Daily stand-up'; dur.value = '15'; if (!day) { now.setDate(now.getDate() + (now.getHours() >= 10 ? 1 : 0)); now.setHours(9, 30, 0, 0); date.value = isoDate(now); time.value = '09:30'; } }
   const go = (startNow) => {
-    const m = createMeeting(app, { title: title.value.trim() || (startNow ? 'Instant meeting' : 'Meeting'), date: startNow ? isoDate(new Date()) : date.value, time: startNow ? hhmm(new Date()) : time.value, duration: +dur.value, attendees: who.value.trim(), agenda: agenda.value });
+    const base = { title: title.value.trim() || (startNow ? 'Instant meeting' : kind.value === 'standup' ? 'Daily stand-up' : 'Meeting'), time: startNow ? hhmm(new Date()) : time.value, duration: +dur.value, attendees: who.value.trim(), agenda: agenda.value, standup: kind.value === 'standup' };
+    if (!startNow && repeat.value !== 'none') {
+      if (until.value && until.value < date.value) { toast('"Until" is before the first meeting'); return; }
+      const db = meetingsDb(app); ensureTypeProp(app);
+      const sr = { id: uid(), ...base, repeat: repeat.value, start: date.value, until: until.value || '', createdBy: app.store.userName || '' };
+      db.series = [...(db.series || []), sr]; app.store.touch(db.id);
+      fillSeries(app);
+      closeModal();
+      const first = app.store.children(db.id).filter((r) => r.series === sr.id).sort((a, b) => meetingInfo(app, a).date < meetingInfo(app, b).date ? -1 : 1)[0];
+      if (first) app.go(first.id); else app.renderPage();
+      toast('Repeating meeting scheduled: ' + repeatLabel(sr));
+      return;
+    }
+    const m = createMeeting(app, { ...base, date: startNow ? isoDate(new Date()) : date.value });
     closeModal();
     if (startNow) app.go(m.id, { call: true }); else { app.go(m.id); toast('Meeting scheduled'); }
   };
-  modal('Schedule a meeting', h('div', {},
+  modal(standup ? 'Schedule a daily stand-up' : 'Schedule a meeting', h('div', {},
     h('label', {}, 'Title'), title,
     h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' },
       h('div', {}, h('label', {}, 'Date'), date), h('div', {}, h('label', {}, 'Start time'), time), h('div', {}, h('label', {}, 'Duration'), dur)),
-    h('label', {}, 'Attendees'), who,
+    h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' }, h('div', {}, h('label', {}, 'Repeats'), repeat), untilWrap, h('div', {}, h('label', {}, 'Kind'), kind)),
+    h('label', {}, 'Attendees'), teamPicker(app, who), who,
     h('label', {}, 'Agenda'), agenda,
     h('div', { class: 'btn-row' },
       h('button', { class: 'btn primary', onclick: () => go(false) }, 'Schedule'),
@@ -197,6 +313,9 @@ export function meetingCard(app, row) {
   const live = (row.meeting?.liveUntil || 0) > Date.now();
   return h('div', { class: 'meet-card' },
     h('div', { class: 'meet-when' }, h('div', { class: 'meet-big' }, '🎥 ' + when), live ? h('span', { class: 'tag', style: 'background:#dcfce7;color:#166534' }, '● In progress') : null),
+    (() => { const sr = seriesOf(app, row); if (!sr) return null;
+      return h('div', { class: 'meet-series' }, '🔁 ' + (sr.stopped ? 'Was a repeating meeting (stopped)' : repeatLabel(sr)),
+        !sr.stopped && canSchedule(app) ? h('button', { class: 'btn small-btn', onclick: () => { if (!confirm('Stop repeating "' + (sr.title || 'Meeting') + '"? Future meetings that have no notes yet are removed. Past notes stay.')) return; stopSeries(app, sr); toast('Stopped repeating'); app.renderPage(); app.renderSidebar(); } }, 'Stop repeating') : null); })(),
     h('div', { class: 'btn-row', style: 'margin-top:8px' },
       h('button', { class: 'btn primary', onclick: () => openCall(app, row.id) }, live ? 'Join meeting' : 'Start / join meeting'),
       h('button', { class: 'btn', onclick: () => { navigator.clipboard?.writeText(joinLink(row.id)); toast('Invite link copied'); } }, '🔗 Copy invite link'),
