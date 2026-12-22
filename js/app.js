@@ -5,6 +5,7 @@ import { Editor, imageFileToSrc } from './editor.js';
 import { filesEnabled, moveImagesToStorage, workerFetch } from './files.js';
 import { Comments } from './comments.js';
 import { AI } from './ai.js';
+import { crmScreenFor, isProjectRow, projectDetail, upgradeCrm } from './crmviews.js';
 import { crm, isAdmin as isAdminUser, crmHome, crmStats, recordPanel, renderCrmPane, inCrm, onEdit as crmOnEdit } from './crm.js';
 import { templateChooser, isBlank } from './templates.js';
 import { appHead, panel, avatar, segmented, relDay } from './appui.js';
@@ -461,11 +462,22 @@ class App {
         h('button', { class: 'btn', style: 'margin-left:8px', onclick: () => confirmBox('Delete forever', 'This cannot be undone.', 'Delete', async () => { await this.store.destroy(p.id); location.hash = ''; }) }, 'Delete forever')));
     }
     // App screens (CRM home, Stats, Meetings) have their own header instead of a cover, icon and editable title.
-    if (p.crm === 'home' || p.crm === 'stats' || p.meetings) {
+    const screen = this.rawView === p.id ? null : crmScreenFor(this, p);
+    const projRow = !screen && isProjectRow(this, p);
+    if (p.crm === 'home' || p.crm === 'stats' || p.meetings || screen || projRow) {
       const page = h('div', { class: 'page wide app-page' });
       c.append(page);
       this.editor = null; this.dbView = null;
-      if (p.crm === 'home') page.append(crmHome(this));
+      if (screen) {
+        const el = screen(this);
+        el.querySelector('.app-actions')?.prepend(h('button', { class: 'abtn ghost', title: 'Edit as a plain table (columns, views)', onclick: () => { this.rawView = p.id; this.renderPage(); } }, '⊞ Table'));
+        page.append(el);
+      } else if (projRow) {
+        page.append(projectDetail(this, p));
+        const holder = h('div', { class: 'apanel pd-notes' });
+        page.append(holder);
+        this.editor = new Editor(holder, p, this);
+      } else if (p.crm === 'home') page.append(crmHome(this));
       else if (p.crm === 'stats') page.append(crmStats(this));
       else {
         page.append(this.meetingsHome());
@@ -489,6 +501,7 @@ class App {
     if (p.icon) page.append(h('div', { class: 'page-icon', onclick: (e) => emojiPicker(e.currentTarget, (em) => { this.store.update(p.id, { icon: em }); this.renderPage(); }) }, p.icon));
     page.append(actions);
 
+    if (this.rawView === p.id && crmScreenFor(this, p)) page.append(h('button', { class: 'btn', style: 'margin-bottom:8px', onclick: () => { this.rawView = null; this.renderPage(); } }, '← Back to the ' + (p.title || 'CRM') + ' screen'));
     const title = h('div', { class: p.kind === 'db' ? 'db-title' : 'page-title', contenteditable: 'true', spellcheck: 'false' });
     title.textContent = p.title;
     title.addEventListener('input', () => { p.title = title.textContent; this.store.touch(p.id, true); this.onLocalEdit(p.id); clearTimeout(this.titleT); this.titleT = setTimeout(() => { this.renderSidebar(); this.renderTopbar(); }, 300); });
