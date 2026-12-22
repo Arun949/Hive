@@ -189,6 +189,23 @@ try {
       ok('account area at the bottom left', acct.includes(process.env.HIVE_TEST_EMAIL.toLowerCase().split('@')[0]) && sync === 'Connected' && !!hasPw, 'team sync: ' + sync);
     } catch (e) { ok('account area at the bottom left', false, e.message.split('\n')[0]); }
 
+    // Server-side roles (supabase/upgrade-3.sql): the test user is not an admin, so the database must refuse
+    // a change to a CRM database. Skipped until the SQL has been run. Never changes real data (reverts if not refused).
+    const rl = await A.evaluate(async () => {
+      const ad = window.hive.store.adapter;
+      const roles = await ad.roles();
+      if (!roles) return { skip: 'upgrade-3.sql not run yet' };
+      if (![...roles.values()].includes('admin')) return { skip: 'no admin yet' };
+      const db = window.hive.store.all().find((p) => p.crm === 'projects' && p.kind === 'db');
+      if (!db) return { skip: 'no CRM yet' };
+      const { data } = await ad.client.from('pages').select('data').eq('id', db.id).single();
+      const { error } = await ad.client.from('pages').update({ data: { ...data.data, liveTestProbe: Date.now() } }).eq('id', db.id);
+      if (!error) await ad.client.from('pages').update({ data: data.data }).eq('id', db.id);
+      return { refused: !!error && /HIVE_DENIED/.test(error.message), msg: error?.message || 'change was accepted' };
+    }).catch((e) => ({ refused: false, msg: e.message }));
+    if (rl.skip) console.log('SKIP server roles: ' + rl.skip);
+    else ok('database refuses CRM changes from non-admins', rl.refused, rl.msg);
+
     // 9. Comments sync between people
     await A.evaluate((id) => window.hive.comments.add(id, { blockId: 'b1', text: 'Automated test comment @hive-test' }), coPage);
     let seen = false;

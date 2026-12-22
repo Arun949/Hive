@@ -18,6 +18,9 @@ function idb() {
   });
 }
 
+const isDenied = (e) => /HIVE_DENIED/.test(e?.message || '');
+const deniedText = (e) => (e?.message || '').replace(/^.*HIVE_DENIED:\s*/, '');
+
 export class LocalAdapter {
   label = 'Saved in this browser';
   async init() { this.db = await idb(); }
@@ -126,6 +129,17 @@ export class SupabaseAdapter {
   async remove(ids) {
     const { error } = await this.client.from('pages').delete().in('id', ids);
     if (error) throw error;
+  }
+  async fetch(ids) {
+    const { data, error } = await this.client.from('pages').select('data').in('id', ids);
+    if (error) throw error;
+    return data.map((r) => r.data);
+  }
+  // admin / employee roles kept by the database (supabase/upgrade-3.sql); null when that isn't set up yet
+  async roles() {
+    const { data, error } = await this.client.from('roles').select('email, role');
+    if (error) return null;
+    return new Map(data.map((r) => [r.email.toLowerCase(), r.role]));
   }
   subscribe(onRemote) {
     this.client
@@ -304,7 +318,7 @@ export class Store {
     const ids = [id, ...this.descendants(id).map((p) => p.id)];
     ids.forEach((i) => { this.pages.delete(i); this.dirty.delete(i); });
     this.emit({ id });
-    try { await this.adapter.remove(ids); } catch (e) { this.setStatus('Delete failed: ' + e.message, true); }
+    try { await this.adapter.remove(ids); } catch (e) { if (isDenied(e)) await this.restoreFromServer(ids, deniedText(e)); else this.setStatus('Delete failed: ' + e.message, true); }
   }
   isTrashed(p) {
     while (p) { if (p.trashed) return true; p = p.parentId && this.get(p.parentId); }
@@ -336,9 +350,28 @@ export class Store {
       this.setStatus(this.adapter.label);
     } catch (e) {
       this.inFlight = null;
+      if (isDenied(e)) return this.saveEach(pages, snap);
       pages.forEach((p) => this.dirty.add(p.id));
       this.setStatus('Not saved: ' + e.message, true);
     }
+  }
+  // The database refused part of a save (a role rule). Save page by page; put refused pages back to the server's copy.
+  async saveEach(pages, snap) {
+    const refused = []; let msg = '';
+    for (let i = 0; i < pages.length; i++) {
+      try { await this.adapter.save([pages[i]]); this.base?.set(pages[i].id, snap[i]); } catch (e) {
+        if (isDenied(e)) { refused.push(pages[i].id); msg = deniedText(e); } else { this.dirty.add(pages[i].id); this.setStatus('Not saved: ' + e.message, true); return; }
+      }
+    }
+    if (refused.length) await this.restoreFromServer(refused, msg);
+    this.setStatus(this.adapter.label);
+  }
+  async restoreFromServer(ids, msg) {
+    try {
+      const fresh = await this.adapter.fetch(ids);
+      fresh.forEach((p) => { this.pages.set(p.id, p); this.base?.set(p.id, clone(p)); this.dirty.delete(p.id); });
+    } catch (e) { console.warn(e); }
+    this.emit({ denied: msg || 'Only admins can change this.' });
   }
   async replaceAll(pages) {
     this.pages = new Map(pages.map((p) => [p.id, p]));

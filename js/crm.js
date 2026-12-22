@@ -84,6 +84,9 @@ export function isAdmin(app) {
   const c = crm(app); if (!c) return true;
   const row = me(app, c);
   if (!app.store.userName) return true; // single-browser mode: you are the admin
+  // the database's list of roles wins once it has an admin (supabase/upgrade-3.sql)
+  const sr = app.serverRoles;
+  if (sr && [...sr.values()].includes('admin')) return sr.get(app.store.userName.toLowerCase()) === 'admin';
   return !!row && optKey(row, prop(c.team, 'role')) === 'admin';
 }
 

@@ -88,6 +88,8 @@ class App {
     this.comments = new Comments(this);
     this.ai = new AI(this);
     if (filesEnabled() && adapter instanceof SupabaseAdapter) loadExternal(this).then(() => { if (this.store.get(this.current)?.meetings) this.renderPage(); });
+    await this.loadRoles();
+    setInterval(() => this.loadRoles(), 60e3);
     initAccount(this);
     try { fillSeries(this); } catch (e) { console.warn(e); }
     setInterval(() => { try { if (fillSeries(this)) this.renderSidebar(); } catch (e) { console.warn(e); } }, 3600e3);
@@ -103,6 +105,15 @@ class App {
     if (fromFile.supabaseUrl && fromFile.supabaseAnonKey && !(local.mode === 'supabase' && local.url)) return { mode: 'supabase', url: fromFile.supabaseUrl, key: fromFile.supabaseAnonKey, fromFile: true };
     if (local.mode) return local;
     return { mode: 'local' };
+  }
+  // server-side roles (supabase/upgrade-3.sql). Stays null until that SQL has been run.
+  async loadRoles() {
+    const a = this.store.adapter;
+    if (!(a instanceof SupabaseAdapter)) return;
+    const before = JSON.stringify([...(this.serverRoles || new Map())]);
+    try { this.serverRoles = await a.roles(); } catch { this.serverRoles = null; }
+    if (before !== JSON.stringify([...(this.serverRoles || new Map())]) && this.serverRolesLoaded) { this.renderSidebar(); if (inCrm(this, this.store.get(this.current)) || this.store.get(this.current)?.meetings) this.renderPage(); }
+    this.serverRolesLoaded = true;
   }
   savePrefs() { localStorage.setItem(PREF_KEY, JSON.stringify(this.prefs)); }
   applyTheme() {
@@ -173,6 +184,7 @@ class App {
 
   /* ---------- events ---------- */
   onStoreEvent(ev) {
+    if (ev.denied) { toast('🔒 ' + ev.denied, 4500); this.loadRoles(); this.renderSidebar(); this.renderPage(); return; }
     if (ev.status != null) {
       const s = $('syncStatus');
       s.textContent = ev.status;

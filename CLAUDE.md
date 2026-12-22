@@ -24,7 +24,8 @@ Hive is an all-in-one company app for employees: Notion-like pages and databases
 
 - The first person to open the CRM becomes Admin. Roles are set in the CRM Team table.
 - Only admins create projects and schedule meetings. An admin can let everyone schedule (`meetingsDb.scheduleBy = 'everyone'`).
-- Roles are enforced in the UI only. There's no Supabase RLS for them yet.
+- The database enforces roles too (`supabase/upgrade-3.sql`): table `public.roles` (email → admin/employee), kept in step with the Team table by the `pages_enforce_roles` trigger. Employees may create and edit tickets, write and comment in project/customer pages, edit their own name and job title, and change views. Everything else in the CRM, plus `scheduleBy`/`series` on the Meetings database, is admin only. A refused save raises `HIVE_DENIED: ...`; the Store then saves page by page, puts refused pages back to the server copy and shows the message.
+- When you change what employees may do, change both the app (`isAdmin`, `canSchedule`) and the trigger, and test the SQL against a local Postgres.
 
 ## Run and test
 
