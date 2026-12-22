@@ -11,7 +11,7 @@ export const TICKET_STATUS = [['todo', 'To do', 'gray'], ['progress', 'In progre
 const PRIORITY = [['low', 'Low', 'gray'], ['medium', 'Medium', 'blue'], ['high', 'High', 'orange'], ['urgent', 'Urgent', 'red']];
 const PROJECT_STATUS = [['planning', 'Planning', 'gray'], ['active', 'Active', 'blue'], ['hold', 'On hold', 'yellow'], ['done', 'Done', 'green']];
 const CUSTOMER_STATUS = [['lead', 'Lead', 'yellow'], ['active', 'Active', 'green'], ['past', 'Past', 'gray']];
-const opts = (list) => list.map(([key, name, color]) => ({ id: uid(), key, name, color }));
+export const opts = (list) => list.map(([key, name, color]) => ({ id: uid(), key, name, color }));
 
 /* ---------- setup ---------- */
 export function crm(app, create = false) {
@@ -60,8 +60,8 @@ export const optKey = (row, p) => p?.options?.find((o) => o.id === row.props?.[p
 export const optId = (p, key) => p?.options?.find((o) => o.key === key)?.id || '';
 export const isCrmDb = (app, p) => !!(p?.crm && p.kind === 'db');
 export const crmDbOf = (app, row) => { const par = row?.parentId && app.store.get(row.parentId); return par?.crm && par.kind === 'db' ? par.crm : null; };
-const rows = (app, db) => app.store.children(db.id).filter((r) => !app.store.isTrashed(r));
-const linked = (row, p) => (p && getVal(row, p)) || [];
+export const rows = (app, db) => app.store.children(db.id).filter((r) => !app.store.isTrashed(r));
+export const linked = (row, p) => (p && getVal(row, p)) || [];
 
 /* ---------- people and roles ---------- */
 export function me(app, c = crm(app)) {
@@ -115,7 +115,7 @@ function ticketLine(app, c, t) {
     proj ? h('span', { class: 'ct-sub' }, '📁 ' + proj) : null, tag(t, pr), d ? h('span', { class: 'ct-sub' + (late ? ' late' : '') }, '📅 ' + fmtDate(d)) : null);
 }
 
-export function newTicketDialog(app, { project = null, customer = null } = {}) {
+export function newTicketDialog(app, { project = null, customer = null, status: st0 = null } = {}) {
   const c = crm(app, true); ensureMe(app);
   const meRow = me(app, c);
   const title = h('input', { class: 'big', placeholder: 'Ticket title, e.g. "Send the quote to Solar Vendée"' });
@@ -128,13 +128,14 @@ export function newTicketDialog(app, { project = null, customer = null } = {}) {
   const priority = prop(c.tickets, 'priority'), status = prop(c.tickets, 'status');
   const TONES = { low: 'slate', medium: 'blue', high: 'amber', urgent: 'red', todo: 'neutral', progress: 'blue', waiting: 'amber', blocked: 'red', cancelled: 'slate', done: 'green' };
   const pr = chooser(priority.options.map((o) => [o.id, o.name, TONES[o.key]]), optId(priority, 'medium'));
-  const st = chooser(status.options.filter((o) => ['todo', 'progress', 'waiting', 'blocked'].includes(o.key)).map((o) => [o.id, o.name, TONES[o.key]]), optId(status, 'todo'));
+  const st = chooser(status.options.filter((o) => ['todo', 'progress', 'waiting', 'blocked'].includes(o.key)).map((o) => [o.id, o.name, TONES[o.key]]), optId(status, st0 && st0 !== 'done' && st0 !== 'cancelled' ? st0 : 'todo'));
   const due = h('input', { class: 'finput', type: 'date' });
   // when a project is chosen, offer its customer
   pSel.addEventListener('change', () => { const pj = app.store.get(pSel.value); const cs = pj ? linked(pj, prop(c.projects, 'customers')) : []; if (cs.length && !cSel.value) cSel.value = cs[0]; });
   const save = () => {
     if (!title.value.trim()) { title.focus(); title.classList.add('shake'); setTimeout(() => title.classList.remove('shake'), 400); return; }
-    const t = app.store.create({ parentId: c.tickets.id, title: title.value.trim(), icon: '🎫', createdBy: app.store.userName || '',
+    const num = Math.max(0, ...rows(app, c.tickets).map((x) => x.num || 0)) + 1;
+    const t = app.store.create({ parentId: c.tickets.id, num, title: title.value.trim(), icon: '🎫', createdBy: app.store.userName || '',
       props: { [status.id]: st.value, [priority.id]: pr.value, [prop(c.tickets, 'due').id]: due.value },
       blocks: desc.value.trim() ? desc.value.trim().split('\n').map((l) => ({ id: uid(), type: 'p', html: esc(l) })) : [] });
     if (pSel.value) setRelation(t, prop(c.tickets, 'project'), [pSel.value]);
@@ -298,20 +299,24 @@ export function renderCrmPane(app, el) {
   const c = crm(app);
   const admin = isAdmin(app);
   if (!c) { el.append(h('div', { class: 'tree-empty' }, 'Open the CRM to get started')); return; }
-  el.append(h('div', { class: 'tree-row' + (app.store.get(app.current)?.crm === 'stats' ? ' active' : ''), onclick: () => app.go(statsPage(app).id) }, h('span', { class: 'ti' }, '📊'), h('span', { class: 'tt' }, 'Stats')));
+  const cur = app.store.get(app.current);
+  const curDb = cur && (cur.kind === 'db' ? cur.crm : crmDbOf(app, cur));
+  const contacts = app.store.live().find((p) => p.crm === 'contacts' && p.kind === 'db' && !app.store.isTrashed(p));
+  const item = (icon, label, on, go) => h('div', { class: 'tree-row nav' + (on ? ' active' : ''), onclick: go }, h('span', { class: 'ti' }, icon), h('span', { class: 'tt' }, label));
+  const group = (label, ...items) => h('div', { class: 'sb-section' }, label ? h('div', { class: 'sb-label' }, label) : null, ...items.filter(Boolean));
+  const openContacts = () => { if (!contacts) { import('./crmviews.js').then((m) => { m.upgradeCrm(app); const d = m.contactsDb(app); if (d) app.go(d.id); }); } else app.go(contacts.id); };
+  el.append(...[
+    group(null, item('🏠', 'Dashboard', cur?.crm === 'home', () => app.go(c.home.id))),
+    group('Customer relations', item('🤝', 'Customers', curDb === 'customers', () => app.go(c.customers.id)),
+      contacts || admin ? item('👤', 'Contacts', curDb === 'contacts', openContacts) : null),
+    group('Activity', item('📁', admin ? 'Projects' : 'My projects', curDb === 'projects', () => app.go(c.projects.id)),
+      item('🎫', 'Tickets', curDb === 'tickets', () => app.go(c.tickets.id)),
+      item('📊', 'Statistics', cur?.crm === 'stats', () => app.go(statsPage(app).id))),
+    admin ? group('Admin', item('👥', 'Team', curDb === 'team', () => app.go(c.team.id))) : null].filter(Boolean));
   const meRow = me(app, c);
-  const st = prop(c.tickets, 'status');
-  const projects = rows(app, c.projects).filter((p) => admin || linked(p, prop(c.projects, 'members')).includes(meRow?.id));
-  const sec = (label, list, icon) => {
-    const s = h('div', { class: 'sb-section' }, h('div', { class: 'sb-label' }, label));
-    if (!list.length) s.append(h('div', { class: 'tree-empty' }, 'None yet'));
-    list.forEach((r) => s.append(h('div', { class: 'tree-row' + (r.id === app.current ? ' active' : ''), onclick: () => app.go(r.id) }, h('span', { class: 'ti' }, r.icon || icon), h('span', { class: 'tt' }, r.title || 'Untitled'))));
-    return s;
-  };
-  const mine = rows(app, c.tickets).filter((t) => linked(t, prop(c.tickets, 'assignee')).includes(meRow?.id) && OPEN(optKey(t, st))).slice(0, 8);
-  el.append(sec('My tickets', mine, '🎫'), sec(admin ? 'Projects' : 'My projects', projects, '📁'),
-    h('div', { class: 'sb-section' }, h('div', { class: 'sb-label' }, 'Data'),
-      ...[c.tickets, c.projects, c.customers, ...(admin ? [c.team] : [])].map((d) => h('div', { class: 'tree-row' + (d.id === app.current ? ' active' : ''), onclick: () => app.go(d.id) }, h('span', { class: 'ti' }, d.icon), h('span', { class: 'tt' }, d.title)))));
+  const projects = rows(app, c.projects).filter((p) => admin || linked(p, prop(c.projects, 'members')).includes(meRow?.id))
+    .filter((p) => optKey(p, prop(c.projects, 'status')) !== 'done').slice(0, 8);
+  if (projects.length) el.append(group('Open projects', ...projects.map((r) => item(r.icon || '📁', r.title || 'Untitled', r.id === app.current, () => app.go(r.id)))));
 }
 export const inCrm = (app, p) => !!p && (p.crm || !!crmDbOf(app, p));
 export { displayText };

@@ -70,7 +70,7 @@ begin
       -- an upsert of an existing page is checked by the UPDATE trigger
       select exists (select 1 from pages where id = new.id) into exists_row;
       if not exists_row then
-        if kind in ('home', 'team', 'customers', 'projects', 'tickets') then
+        if kind in ('home', 'team', 'customers', 'projects', 'tickets', 'contacts') then
           raise exception 'HIVE_DENIED: Only admins can set up the CRM.' using errcode = '42501';
         elsif pkind in ('projects', 'customers') then
           raise exception 'HIVE_DENIED: Only admins can add %.', pkind using errcode = '42501';
@@ -84,7 +84,7 @@ begin
       end if;
 
     elsif tg_op = 'UPDATE' then
-      if kind in ('home', 'team', 'customers', 'projects', 'tickets') then
+      if kind in ('home', 'team', 'customers', 'projects', 'tickets', 'contacts') then
         -- views (filters, sorting) may change; columns and everything else may not
         if hive_core(old.data #- '{db,views}') is distinct from hive_core(new.data #- '{db,views}') then
           raise exception 'HIVE_DENIED: Only admins can change the CRM databases.' using errcode = '42501';
@@ -95,7 +95,7 @@ begin
           raise exception 'HIVE_DENIED: Only admins can schedule repeating meetings.' using errcode = '42501';
         end if;
       elsif pkind in ('team', 'projects', 'customers') then
-        allowed := array[hive_prop(parent, 'tickets')];       -- linking tickets is fine
+        allowed := array[coalesce(hive_prop(parent, 'tickets'), ''), coalesce(hive_prop(parent, 'contacts'), '')]; -- linking tickets and contacts is fine
         em_id := hive_prop(parent, 'email');
         if pkind = 'team' and lower(coalesce(old.data -> 'props' ->> em_id, '')) = me then
           allowed := allowed || hive_prop(parent, 'jobtitle'); -- your own job title
@@ -111,7 +111,7 @@ begin
       end if;
 
     elsif tg_op = 'DELETE' then
-      if kind in ('home', 'team', 'customers', 'projects', 'tickets') or pkind in ('team', 'projects', 'customers') then
+      if kind in ('home', 'team', 'customers', 'projects', 'tickets', 'contacts') or pkind in ('team', 'projects', 'customers') then
         raise exception 'HIVE_DENIED: Only admins can delete this.' using errcode = '42501';
       end if;
     end if;

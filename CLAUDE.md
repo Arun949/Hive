@@ -13,6 +13,8 @@ Hive is an all-in-one company app for employees: Notion-like pages and databases
   - `editor.js`: the block editor (columns, inline databases, file blocks).
   - `database.js`: views, relations, rollups and formulas (`formula.js`, no eval).
   - `crm.js`: CRM and stats.
+  - `crmviews.js`: CRM screens (Customers, Contacts, Projects list and project page with its ticket board, Tickets with tabs and filters, ticket window with time log, comments, attachments, Team). `renderPage` routes the CRM databases and project rows here; "⊞ Table" shows the plain database. `upgradeCrm()` (admins) adds the Contacts db, extra customer fields, ticket estimate and ticket numbers.
+  - `appui.js`: shared app-screen pieces (header, buttons, KPIs, panels, pills, avatars, form fields).
   - `meetings.js`: meetings, video calls, reminders, repeating meetings and stand-ups.
   - `account.js`: the account button and window at the bottom left.
   - Others: `ai.js`, `comments.js`, `files.js`, `calsync.js`, `importer.js`, `templates.js`.
