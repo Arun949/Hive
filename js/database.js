@@ -1,6 +1,7 @@
 import { uid } from './store.js';
 import { h, esc, tagStyle, colorNames, fmtDate, textOf } from './util.js';
-import { menu, textPrompt, confirmBox, toast } from './ui.js';
+import { menu, textPrompt, confirmBox, toast, modal, closeModal } from './ui.js';
+import { compile, evaluate, formatResult, fmtNum, FORMULA_HELP } from './formula.js';
 
 export const PROP_TYPES = {
   text: { label: 'Text', icon: '≡' },
@@ -13,15 +14,86 @@ export const PROP_TYPES = {
   person: { label: 'Person', icon: '👤' },
   created: { label: 'Created time', icon: '⏱' },
   updated: { label: 'Last edited time', icon: '⏱' },
+  relation: { label: 'Relation', icon: '↗', special: true },
+  rollup: { label: 'Rollup', icon: '🔍', special: true },
+  formula: { label: 'Formula', icon: 'ƒ', special: true },
 };
+export const ROLLUP_FNS = {
+  show: 'Show original', count: 'Count', count_values: 'Count values', count_unique: 'Count unique values', empty: 'Count empty',
+  sum: 'Sum', avg: 'Average', min: 'Min', max: 'Max', earliest: 'Earliest date', latest: 'Latest date',
+  checked: 'Checked', percent_checked: 'Percent checked',
+};
+const COMPUTED = new Set(['rollup', 'formula']);
+
+// The store, for values that look across rows (relations, rollups, formulas).
+let STORE = null;
+export function useStore(store) { STORE = store; }
+const liveRow = (id) => { const r = STORE?.get(id); return r && !STORE.isTrashed(r) ? r : null; };
+export const dbOf = (row) => STORE?.get(row?.parentId)?.db;
 const VIEW_TYPES = { table: '▦ Table', board: '▥ Board', gallery: '▣ Gallery', list: '☰ List', calendar: '📅 Calendar' };
 
 /* ---------- values ---------- */
-export function getVal(row, prop) {
+export function getVal(row, prop, depth = 0) {
   if (prop.type === 'title') return row.title || '';
   if (prop.type === 'created') return row.createdAt;
   if (prop.type === 'updated') return row.updatedAt;
+  if (prop.type === 'relation') return (row.props?.[prop.id] || []).filter((id) => liveRow(id));
+  if (prop.type === 'rollup') return rollupVal(row, prop, depth);
+  if (prop.type === 'formula') return formulaVal(row, prop, depth);
   return row.props?.[prop.id];
+}
+// A property value in plain form (names, titles, dates, numbers) for formulas and rollups.
+export function plainVal(row, prop, depth = 0) {
+  const v = getVal(row, prop, depth);
+  switch (prop.type) {
+    case 'select': return prop.options?.find((o) => o.id === v)?.name || '';
+    case 'multi': return (v || []).map((id) => prop.options?.find((o) => o.id === id)?.name).filter(Boolean);
+    case 'relation': return v.map((id) => STORE.get(id)?.title || 'Untitled');
+    case 'date': return v ? new Date(v + (v.length === 10 ? 'T00:00:00' : '')) : '';
+    case 'created': case 'updated': return v ? new Date(v) : '';
+    case 'checkbox': return !!v;
+    case 'number': return v === '' || v == null ? '' : +v;
+    default: return v ?? '';
+  }
+}
+function rollupVal(row, prop, depth) {
+  if (depth > 6) return '';
+  const rel = dbOf(row)?.props.find((p) => p.id === prop.relation);
+  if (!rel || rel.type !== 'relation') return '';
+  const target = STORE.get(rel.target)?.db; const tp = target?.props.find((p) => p.id === prop.targetProp);
+  const rows = getVal(row, rel).map((id) => STORE.get(id));
+  if (prop.fn === 'count' || !tp) return rows.length;
+  const vals = rows.map((r) => plainVal(r, tp, depth + 1)).flat();
+  const filled = vals.filter((x) => !(x === '' || x == null || x === false));
+  const nums = filled.map((x) => (x instanceof Date ? NaN : +x)).filter((x) => !isNaN(x));
+  const dates = filled.filter((x) => x instanceof Date && !isNaN(x)).sort((a, b) => a - b);
+  switch (prop.fn) {
+    case 'count_values': return filled.length;
+    case 'count_unique': return new Set(filled.map(String)).size;
+    case 'empty': return vals.length - filled.length;
+    case 'sum': return nums.reduce((a, b) => a + b, 0);
+    case 'avg': return nums.length ? nums.reduce((a, b) => a + b, 0) / nums.length : '';
+    case 'min': return nums.length ? Math.min(...nums) : '';
+    case 'max': return nums.length ? Math.max(...nums) : '';
+    case 'earliest': return dates[0] || '';
+    case 'latest': return dates.at(-1) || '';
+    case 'checked': return vals.filter((x) => x === true).length;
+    case 'percent_checked': return vals.length ? Math.round((vals.filter((x) => x === true).length / vals.length) * 100) + '%' : '';
+    default: return vals;
+  }
+}
+function formulaVal(row, prop, depth) {
+  if (depth > 6) return '';
+  const c = compile(prop.expr || '');
+  if (c.error) return '';
+  const props = dbOf(row)?.props || [];
+  try {
+    return evaluate(c.ast, (name) => {
+      const p = props.find((x) => x.name.toLowerCase() === String(name).toLowerCase());
+      if (!p) throw new Error(`no property "${name}"`);
+      return p.id === prop.id ? '' : plainVal(row, p, depth + 1);
+    });
+  } catch { return ''; }
 }
 function sortKey(row, prop) {
   const v = getVal(row, prop);
@@ -29,6 +101,8 @@ function sortKey(row, prop) {
   if (prop.type === 'multi') return (v || []).length;
   if (prop.type === 'number') return v === '' || v == null ? -Infinity : +v;
   if (prop.type === 'checkbox') return v ? 1 : 0;
+  if (prop.type === 'relation') return v.length;
+  if (COMPUTED.has(prop.type)) return typeof v === 'number' ? v : v instanceof Date ? +v : typeof v === 'boolean' ? +v : formatResult(v).toLowerCase();
   return (v ?? '').toString().toLowerCase();
 }
 export function displayText(row, prop) {
@@ -39,6 +113,8 @@ export function displayText(row, prop) {
     case 'checkbox': return v ? 'Yes' : 'No';
     case 'date': return fmtDate(v);
     case 'created': case 'updated': return v ? new Date(v).toLocaleString() : '';
+    case 'relation': return v.map((id) => STORE.get(id)?.title || 'Untitled').join(', ');
+    case 'rollup': case 'formula': return Array.isArray(v) ? v.map(formatResult).filter(Boolean).join(', ') : formatResult(v);
     default: return v == null ? '' : String(v);
   }
 }
@@ -55,10 +131,33 @@ function matches(row, f, db) {
   }
 }
 
+// Set a relation's rows and keep the paired property on the other database in step.
+export function setRelation(row, prop, ids) {
+  ids = [...new Set(ids)];
+  const before = new Set(row.props?.[prop.id] || []);
+  row.props = row.props || {};
+  row.props[prop.id] = ids;
+  STORE.touch(row.id, true);
+  if (!prop.pair) return;
+  const pairProp = STORE.get(prop.target)?.db?.props.find((p) => p.id === prop.pair);
+  if (!pairProp) return;
+  const after = new Set(ids);
+  for (const id of new Set([...before, ...after])) {
+    if (before.has(id) === after.has(id)) continue;
+    const other = STORE.get(id); if (!other) continue;
+    other.props = other.props || {};
+    const cur = (other.props[pairProp.id] || []).filter((x) => x !== row.id);
+    if (after.has(id)) cur.push(row.id);
+    other.props[pairProp.id] = cur;
+    STORE.touch(other.id, true);
+  }
+}
+
 /* ---------- Database view ---------- */
 export class DatabaseView {
   constructor(root, dbPage, app, { inline = false } = {}) {
     this.root = root; this.page = dbPage; this.app = app; this.store = app.store; this.inline = inline;
+    useStore(app.store);
     this.q = '';
     const want = dbPage.meetings && (app.wantView || 'table'); app.wantView = null;
     this.viewId = (want && dbPage.db.views.find((v) => v.type === want)?.id) || dbPage.db.views[0]?.id;
@@ -178,6 +277,7 @@ export class DatabaseView {
       this.app.onLocalEdit(row.id);
       onChange?.();
       if (rerender && !onChange) this.renderBody();
+      else if (!rerender) document.querySelectorAll(`.cell.computed[data-row="${row.id}"]`).forEach((el) => { const pp = this.db.props.find((x) => x.id === el.dataset.prop); if (pp) el.textContent = displayText(row, pp); });
     };
     const v = getVal(row, prop);
     switch (prop.type) {
@@ -217,8 +317,37 @@ export class DatabaseView {
       }
       case 'created': case 'updated':
         return h('div', { class: 'cell', style: 'color:var(--muted)' }, v ? new Date(v).toLocaleString() : '');
+      case 'relation': {
+        const c = h('div', { class: 'cell rel-cell', style: 'cursor:pointer' });
+        v.forEach((id) => { const r = STORE.get(id); c.append(h('a', { class: 'rel-chip', href: '#/' + id, onclick: (e) => e.stopPropagation() }, (r.icon || '📄') + ' ' + (r.title || 'Untitled'))); });
+        if (!STORE.get(prop.target)) c.append(h('span', { class: 'muted-note' }, 'linked database was deleted'));
+        c.addEventListener('click', () => this.relationPicker(row, prop, c, () => { if (onChange) onChange(); else this.renderBody(); }));
+        return c;
+      }
+      case 'rollup': case 'formula': {
+        const text = displayText(row, prop);
+        const c = h('div', { class: 'cell computed' + (typeof v === 'number' ? ' num' : ''), 'data-row': row.id, 'data-prop': prop.id }, text);
+        if (prop.type === 'formula' && compile(prop.expr || '').error) { c.textContent = '⚠ formula error'; c.title = compile(prop.expr || '').error; }
+        return c;
+      }
     }
     return h('div', { class: 'cell' });
+  }
+  // Link rows of another database. Keeps the other side's paired property in step (two-way).
+  relationPicker(row, prop, anchor, done) {
+    const target = STORE.get(prop.target);
+    if (!target) return toast('The linked database was deleted');
+    const rect = anchor.getBoundingClientRect(); // the cell is redrawn after each pick
+    const draw = (filter = '') => {
+      const cur = new Set(getVal(row, prop));
+      const rows = STORE.children(target.id).filter((r) => !STORE.isTrashed(r));
+      const items = rows.map((r) => ({ label: r.title || 'Untitled', icon: cur.has(r.id) ? '✓' : (r.icon || '📄'), keep: true,
+        action: () => { setRelation(row, prop, cur.has(r.id) ? [...cur].filter((x) => x !== r.id) : [...cur, r.id]); const f = menu.filter || ''; done(); draw(f); } }));
+      items.push({ label: 'New row in ' + (target.title || 'Untitled'), icon: '＋', action: () => textPrompt(rect, { placeholder: 'Name', onSubmit: (t) => {
+        if (!t) return; const nr = STORE.create({ parentId: target.id, title: t }); setRelation(row, prop, [...cur, nr.id]); done(); } }) });
+      menu.open(items, rect, { input: true, width: 300, filter });
+    };
+    draw();
   }
   optionPicker(prop, anchor, selected, onPick) {
     prop.options = prop.options || [];
@@ -410,12 +539,99 @@ export class DatabaseView {
   }
   addProp(anchor) {
     menu.open(Object.entries(PROP_TYPES).map(([type, t]) => ({
-      label: t.label, icon: t.icon,
-      action: () => textPrompt(anchor, { placeholder: 'Property name', value: t.label, onSubmit: (name) => {
+      label: t.label, icon: t.icon, sub: { relation: 'Link rows of another database', rollup: 'Count, sum or show values of linked rows', formula: 'Calculate from other properties' }[type],
+      action: () => type === 'relation' ? this.addRelation(anchor) : type === 'rollup' ? this.editRollup(null, anchor) : type === 'formula' ? this.editFormula(null) : textPrompt(anchor, { placeholder: 'Property name', value: t.label, onSubmit: (name) => {
         this.db.props.push({ id: uid(), name: name || t.label, type, options: type === 'select' || type === 'multi' ? [] : undefined });
         this.saveDb();
       } }),
     })), anchor);
+  }
+  addRelation(anchor) {
+    const rect = anchor.getBoundingClientRect();
+    const dbs = STORE.all().filter((p) => p.kind === 'db' && !STORE.isTrashed(p) && !p.template);
+    menu.open(dbs.map((d) => ({ label: (d.title || 'Untitled') + (d.id === this.page.id ? ' (this database)' : ''), icon: d.icon || '🗂️', action: () => {
+      textPrompt(rect, { placeholder: 'Property name', value: d.title || 'Related', onSubmit: (name) => {
+        const prop = { id: uid(), name: name || d.title || 'Related', type: 'relation', target: d.id };
+        if (d.id !== this.page.id) { // two-way: add the matching property on the other database
+          const pair = { id: uid(), name: this.page.title || 'Related', type: 'relation', target: this.page.id, pair: prop.id };
+          prop.pair = pair.id;
+          d.db.props.push(pair);
+          STORE.touch(d.id);
+        }
+        this.db.props.push(prop);
+        this.saveDb();
+        toast(d.id !== this.page.id ? `Linked. “${d.title || 'Untitled'}” now has a “${this.page.title || 'Related'}” column too.` : 'Relation added');
+      } });
+    } })), rect, { input: 'Link to which database?', width: 300 });
+  }
+  editRollup(p, anchor) {
+    const rect = anchor.getBoundingClientRect();
+    const rels = this.db.props.filter((x) => x.type === 'relation');
+    if (!rels.length) return toast('Add a Relation property first, then roll up values from it.');
+    const pickFn = (rel, tp) => menu.open(Object.entries(ROLLUP_FNS)
+      .filter(([fn]) => tp || ['count'].includes(fn))
+      .filter(([fn]) => !['sum', 'avg', 'min', 'max'].includes(fn) || ['number', 'formula', 'rollup'].includes(tp?.type))
+      .filter(([fn]) => !['earliest', 'latest'].includes(fn) || ['date', 'created', 'updated', 'formula', 'rollup'].includes(tp?.type))
+      .filter(([fn]) => !['checked', 'percent_checked'].includes(fn) || ['checkbox', 'formula'].includes(tp?.type))
+      .map(([fn, label]) => ({ label, action: () => {
+        const pre = { sum: 'Total ', avg: 'Average ', min: 'Lowest ', max: 'Highest ', earliest: 'First ', latest: 'Latest ', count_values: 'Count of ', count_unique: 'Unique ', empty: 'Missing ', checked: 'Checked ', percent_checked: '% ' }[fn] || '';
+        const name = p?.name || (fn === 'count' ? rel.name + ' count' : pre + (tp?.name || 'Rollup'));
+        if (p) Object.assign(p, { relation: rel.id, targetProp: tp?.id || null, fn });
+        else this.db.props.push({ id: uid(), name, type: 'rollup', relation: rel.id, targetProp: tp?.id || null, fn });
+        this.saveDb();
+      } })), rect, { input: 'Calculate', width: 280 });
+    const pickProp = (rel) => {
+      const target = STORE.get(rel.target)?.db;
+      if (!target) return toast('That relation points to a deleted database');
+      menu.open([{ label: 'Count linked rows', icon: '#', action: () => pickFn(rel, null) }, { sep: true },
+        ...target.props.filter((x) => x.id !== p?.id).map((tp) => ({ label: tp.name, icon: tp.type === 'title' ? 'Aa' : PROP_TYPES[tp.type]?.icon, action: () => pickFn(rel, tp) }))], rect, { input: 'Which property of the linked rows?', width: 280 });
+    };
+    if (rels.length === 1) pickProp(rels[0]);
+    else menu.open(rels.map((r) => ({ label: r.name, icon: '↗', action: () => pickProp(r) })), rect, { input: 'Roll up through which relation?', width: 280 });
+  }
+  editFormula(p) {
+    const sample = this.rows()[0];
+    const name = h('input', { class: 'minput', value: p?.name || 'Formula', placeholder: 'Property name' });
+    const ta = h('textarea', { class: 'cm-input formula-input', rows: 3, spellcheck: false, placeholder: 'prop("Price") * prop("Qty")' });
+    ta.value = p?.expr || '';
+    const out = h('div', { class: 'formula-preview' });
+    const chips = h('div', { class: 'formula-props' }, ...this.db.props.filter((x) => x.id !== p?.id).map((x) => h('button', { class: 'tag', onclick: () => { ta.setRangeText(`prop("${x.name}")`, ta.selectionStart, ta.selectionEnd, 'end'); ta.focus(); preview(); } }, x.name)));
+    const preview = () => {
+      const c = compile(ta.value.trim());
+      if (!ta.value.trim()) { out.textContent = ''; return; }
+      if (c.error) { out.textContent = '⚠ ' + c.error; out.className = 'formula-preview err'; return; }
+      if (!sample) { out.textContent = 'Looks good'; out.className = 'formula-preview'; return; }
+      const tmp = { id: p?.id || '_new', type: 'formula', expr: ta.value.trim() };
+      try {
+        const props = this.db.props;
+        const val = evaluate(c.ast, (n) => { const q = props.find((x) => x.name.toLowerCase() === String(n).toLowerCase()); if (!q) throw new Error(`no property "${n}"`); return plainVal(sample, q); });
+        out.textContent = `On “${sample.title || 'Untitled'}”: ${formatResult(val) || '(empty)'}`; out.className = 'formula-preview';
+      } catch (e) { out.textContent = '⚠ ' + e.message; out.className = 'formula-preview err'; }
+      return tmp;
+    };
+    ta.addEventListener('input', preview);
+    const save = () => {
+      const expr = ta.value.trim(); const c = compile(expr);
+      if (!expr || c.error) { preview(); return; }
+      if (p) Object.assign(p, { name: name.value.trim() || p.name, expr });
+      else this.db.props.push({ id: uid(), name: name.value.trim() || 'Formula', type: 'formula', expr });
+      closeModal(); this.saveDb();
+    };
+    modal(p ? 'Edit formula' : 'New formula', h('div', { class: 'formula-box' }, name, h('div', { class: 'muted-note' }, 'Click a property to insert it:'), chips, ta, out,
+      h('div', { class: 'muted-note' }, FORMULA_HELP),
+      h('div', { style: 'display:flex;gap:8px;justify-content:flex-end' }, h('button', { class: 'btn', onclick: closeModal }, 'Cancel'), h('button', { class: 'btn primary', onclick: save }, 'Save'))));
+    setTimeout(() => ta.focus(), 0); preview();
+  }
+  deleteProp(p) {
+    const extra = p.type === 'relation' && p.pair ? ' The matching column on the linked database is removed too.' : '';
+    confirmBox('Delete property', `Delete "${p.name}" and its values from every row?${extra}`, 'Delete', () => {
+      if (p.type === 'relation' && p.pair) {
+        const other = STORE.get(p.target);
+        if (other?.db) { other.db.props = other.db.props.filter((x) => x.id !== p.pair); STORE.touch(other.id); }
+      }
+      this.db.props = this.db.props.filter((x) => x.id !== p.id);
+      this.saveDb();
+    });
   }
   propMenu(p, anchor) {
     const v = this.view;
@@ -426,11 +642,14 @@ export class DatabaseView {
     ];
     if (p.type !== 'title') {
       items.push({ label: 'Hide in this view', icon: '🙈', action: () => { v.hidden = [...(v.hidden || []), p.id]; this.saveDb(); } });
-      items.push({ heading: 'Type' }, ...Object.entries(PROP_TYPES).map(([type, t]) => ({ label: t.label, icon: p.type === type ? '✓' : t.icon, action: () => this.changeType(p, type) })));
+      if (p.type === 'relation') items.push({ label: 'Linked to ' + (STORE.get(p.target)?.title || 'a deleted database'), icon: '↗', action: () => STORE.get(p.target) && this.app.go(p.target) });
+      if (p.type === 'rollup') items.push({ label: 'Edit rollup', icon: '🔍', action: () => this.editRollup(p, anchor) });
+      if (p.type === 'formula') items.push({ label: 'Edit formula', icon: 'ƒ', action: () => this.editFormula(p) });
+      if (!PROP_TYPES[p.type]?.special) items.push({ heading: 'Type' }, ...Object.entries(PROP_TYPES).filter(([, t]) => !t.special).map(([type, t]) => ({ label: t.label, icon: p.type === type ? '✓' : t.icon, action: () => this.changeType(p, type) })));
       if (p.type === 'select' || p.type === 'multi') {
         items.push({ heading: 'Options' }, ...(p.options || []).map((o) => ({ label: o.name, icon: h('span', { class: 'tag', style: tagStyle(o.color) + ';padding:0 6px' }, ' '), action: () => this.optionMenu(p, o, anchor) })));
       }
-      items.push({ sep: true }, { label: 'Delete property', icon: '🗑', danger: true, action: () => confirmBox('Delete property', `Delete "${p.name}" and its values from every row?`, 'Delete', () => { this.db.props = this.db.props.filter((x) => x.id !== p.id); this.saveDb(); }) });
+      items.push({ sep: true }, { label: 'Delete property', icon: '🗑', danger: true, action: () => this.deleteProp(p) });
     }
     menu.open(items, anchor);
   }

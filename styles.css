@@ -454,3 +454,16 @@ html.dark .cal .cal-item.ext { color: #93c5fd; }
 .ai-scope { display: flex; gap: 12px; font-size: 12px; color: var(--muted); }
 .ai-foot { font-size: 11px; color: var(--muted); }
 .ai-setup p { margin: 0 0 8px; font-size: 14px; }
+
+/* Relations, rollups, formulas */
+.rel-cell { display: flex; flex-wrap: wrap; gap: 4px; min-height: 22px; }
+.rel-chip { display: inline-flex; align-items: center; gap: 2px; font-size: 13px; padding: 0 6px; border-radius: 4px; background: var(--bg-soft, rgba(0,0,0,.05)); color: var(--text); text-decoration: none; border-bottom: 1px solid var(--border); white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.rel-chip:hover { background: rgba(13,148,136,.12); }
+.cell.computed { color: var(--text); opacity: .9; cursor: default; }
+td .cell.computed.num { text-align: right; font-variant-numeric: tabular-nums; }
+.formula-box { display: flex; flex-direction: column; gap: 8px; width: min(560px, 90vw); }
+.formula-input { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+.formula-props { display: flex; flex-wrap: wrap; gap: 4px; }
+.formula-props .tag { border: 0; cursor: pointer; }
+.formula-preview { font-size: 13px; padding: 6px 8px; border-radius: 6px; background: var(--bg-soft, rgba(0,0,0,.04)); min-height: 18px; }
+.formula-preview.err { color: #b91c1c; background: rgba(239,68,68,.08); }

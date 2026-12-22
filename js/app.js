@@ -7,7 +7,7 @@ import { Comments } from './comments.js';
 import { AI } from './ai.js';
 import { templateChooser, isBlank } from './templates.js';
 import { getIcalUrl, setIcalUrl, loadExternal } from './calsync.js';
-import { DatabaseView, displayText } from './database.js';
+import { DatabaseView, displayText, useStore } from './database.js';
 import { collectFiles, buildPages } from './importer.js';
 import { meetingsDb, isMeeting, meetingCard, scheduleDialog, startInstant, openCall, upcoming, reminderDialog, reminderCard, isReminder, ensureTypeProp, startReminderWatch } from './meetings.js';
 
@@ -71,6 +71,7 @@ class App {
   prefs = JSON.parse(localStorage.getItem(PREF_KEY) || '{}');
 
   async start() {
+    useStore(this.store);
     this.applyTheme();
     this.bindChrome();
     const cfg = this.config();
@@ -558,9 +559,11 @@ class App {
     const db = this.store.get(row.parentId);
     const view = new DatabaseView(h('div'), db, this);
     const box = h('div', { class: 'row-props' });
+    const computed = [];
     db.db.props.filter((pr) => pr.type !== 'title').forEach((pr) => {
       const holder = h('div', { class: 'pv' });
-      const draw = () => { holder.innerHTML = ''; holder.append(view.cell(row, pr, { onChange: () => { if (['select', 'multi', 'checkbox', 'date'].includes(pr.type)) draw(); } })); };
+      const draw = () => { holder.innerHTML = ''; holder.append(view.cell(row, pr, { onChange: () => { if (['select', 'multi', 'checkbox', 'date', 'relation'].includes(pr.type)) draw(); computed.forEach((f) => f()); } })); };
+      if (pr.type === 'rollup' || pr.type === 'formula') computed.push(draw);
       draw();
       box.append(h('div', { class: 'row-prop' }, h('div', { class: 'pn' }, pr.name), holder));
     });
@@ -658,6 +661,7 @@ class App {
     const src = this.store.get(id);
     const copy = JSON.parse(JSON.stringify(src));
     delete copy.id; delete copy.order; delete copy.createdAt;
+    (copy.db?.props || []).forEach((pr) => { if (pr.type === 'relation') delete pr.pair; }); // a copy links one way, so it never edits the original's links
     const kids = this.store.children(id);
     const map = {};
     const np = this.store.create({ ...copy, parentId, title: top ? (src.title || 'Untitled') + ' (copy)' : src.title, favorite: false });

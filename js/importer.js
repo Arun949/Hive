@@ -49,6 +49,7 @@ export async function collectFiles(fileList) {
 function inferType(values) {
   const vals = values.map((v) => v.trim()).filter(Boolean);
   if (!vals.length) return 'text';
+  if (vals.some((v) => /\.md\)/.test(v))) return 'text'; // links to other pages (relations)
   if (vals.every((v) => /^(yes|no)$/i.test(v))) return 'checkbox';
   if (vals.every((v) => /^-?[\d.,]+$/.test(v) && !isNaN(+v.replace(/,/g, '')))) return 'number';
   if (vals.every((v) => /^https?:\/\//.test(v))) return 'url';
@@ -122,6 +123,7 @@ export function buildPages(files, { parentId = null, now = Date.now() } = {}) {
   }
   // row pages: CSV rows, matched to row .md files by title
   const rowNodeFor = new Map();
+  const d_rows = new Map(); // db page id -> its row pages
   for (const { n, page, data, props } of dbs.values()) {
     const rowMds = [...nodes.values()].filter((x) => x.md != null && !x.csv && x.dir === n.key);
     const used = new Set();
@@ -134,9 +136,11 @@ export function buildPages(files, { parentId = null, now = Date.now() } = {}) {
       const id = md ? md.id : uid();
       const rp = { id, parentId: page.id, kind: 'page', title, icon: '', cover: '', blocks: [], props: rowProps, favorite: false, trashed: 0, order: order++, createdAt: now, updatedAt: now };
       pages.push(rp);
+      (d_rows.get(page.id) || d_rows.set(page.id, []).get(page.id)).push(rp);
       if (md) rowNodeFor.set(md.key, rp);
     });
   }
+  linkRelations([...dbs.values()], d_rows);
   // plain pages
   for (const n of nodes.values()) {
     if (n.csv || rowNodeFor.has(n.key)) continue;
@@ -189,4 +193,52 @@ export function buildPages(files, { parentId = null, now = Date.now() } = {}) {
     if (par && par.kind !== 'db' && !par.blocks.some((b) => b.type === 'page' && b.pageId === d.page.id)) par.blocks.push({ id: uid(), type: 'page', pageId: d.page.id, html: '' });
   }
   return pages;
+}
+
+// Notion exports relation columns as "Title (path/Title id.md), Other (…)" or just "Title, Other".
+// Turn a column into a Relation when its values are the titles of rows of one database.
+function relationItems(cell) {
+  const v = (cell || '').trim(); if (!v) return [];
+  const withPaths = [...v.matchAll(/([^,()]+?)\s*\(([^)]*?\.md)\)/g)].map((m) => m[1].trim());
+  if (withPaths.length) return withPaths;
+  return v.split(/,\s*/).map((x) => x.trim()).filter(Boolean);
+}
+const norm = (t) => (t || '').trim().replace(/\s+/g, ' ').toLowerCase();
+export function linkRelations(dbList, rowsByDb) {
+  const titles = new Map(dbList.map((d) => [d.page.id, new Map((rowsByDb.get(d.page.id) || []).map((r) => [norm(r.title), r.id]))]));
+  const made = [];
+  for (const d of dbList) {
+    d.props.forEach((p, i) => {
+      if (i === 0 || !['text', 'multi', 'select', 'url'].includes(p.type)) return;
+      const cells = d.data.map((r) => relationItems(r[i]));
+      const items = cells.flat(); if (items.length < 1) return;
+      let best = null;
+      for (const e of dbList) {
+        const t = titles.get(e.page.id); if (!t.size) continue;
+        const hit = items.filter((x) => t.has(norm(x))).length;
+        if (hit / items.length >= 0.8 && (!best || hit > best.hit)) best = { e, hit };
+      }
+      if (!best) return;
+      const t = titles.get(best.e.page.id);
+      const rows = rowsByDb.get(d.page.id) || [];
+      d.data.forEach((r, k) => { if (rows[k]) rows[k].props[p.id] = cells[k].map((x) => t.get(norm(x))).filter(Boolean); });
+      p.type = 'relation'; p.target = best.e.page.id; delete p.options;
+      made.push({ d, p });
+    });
+  }
+  // pair two-way relations (A -> B and B -> A)
+  for (const { d, p } of made) {
+    if (p.pair || p.target === d.page.id) continue;
+    const back = made.find((m) => m.d.page.id === p.target && m.p.target === d.page.id && !m.p.pair);
+    if (back) {
+      p.pair = back.p.id; back.p.pair = p.id;
+      // make both sides agree (union of the links each side listed)
+      const A = rowsByDb.get(d.page.id) || [], B = rowsByDb.get(back.d.page.id) || [];
+      const byId = new Map([...A, ...B].map((r) => [r.id, r]));
+      const add = (r, prop, id) => { const l = r.props[prop] || (r.props[prop] = []); if (!l.includes(id)) l.push(id); };
+      A.forEach((a) => (a.props[p.id] || []).forEach((id) => byId.get(id) && add(byId.get(id), back.p.id, a.id)));
+      B.forEach((b) => (b.props[back.p.id] || []).forEach((id) => byId.get(id) && add(byId.get(id), p.id, b.id)));
+    }
+  }
+  return made.length;
 }
