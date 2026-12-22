@@ -1,5 +1,7 @@
 # 🐝 Hive
 
+> **Hive has moved.** The app is at https://hive.arsaflex.com and its code is developed in a private GitLab project. This repository is an old copy: its site only sends visitors to the new address.
+
 A team workspace for pages, notes, and databases. It runs as a static site on GitLab Pages (https://hive.arsaflex.com), and it keeps the team's data in a free Supabase project so everyone sees the same pages.
 
 ## What's in this version

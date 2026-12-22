@@ -3,82 +3,16 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Hive</title>
-  <link rel="icon" type="image/svg+xml" href="assets/logo.svg" />
-  <link rel="manifest" href="manifest.webmanifest" />
-  <meta name="theme-color" content="#f59e0b" />
-  <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-title" content="Hive" />
-  <link rel="stylesheet" href="styles.css?v=34" />
+  <title>Hive has moved</title>
+  <link rel="canonical" href="https://hive.arsaflex.com/" />
+  <script>
+    // Keep ?query and #/page so old page, meeting and sign-in links open the same thing at the new address.
+    location.replace('https://hive.arsaflex.com/' + location.search + location.hash);
+  </script>
+  <style>body { font: 16px/1.5 system-ui, sans-serif; max-width: 32rem; margin: 20vh auto; padding: 0 1rem; text-align: center; }</style>
 </head>
 <body>
-  <div id="app">
-    <aside id="sidebar">
-      <div class="sb-head">
-        <img src="assets/logo.svg" class="ws-logo" alt="" /><div class="ws-name" id="wsName" title="Rename workspace">Hive</div>
-        <button class="icon-btn" id="collapseSidebar" title="Hide sidebar">«</button>
-      </div>
-      <button class="sb-item" id="openSearch"><span>🔍</span> Search <kbd>Ctrl K</kbd></button>
-      <button class="sb-item" id="openInbox"><span>🔔</span> Inbox <b class="ib-count hidden" id="inboxCount"></b></button>
-      <button class="sb-item" id="installApp" onclick="window.hiveInstall()"><span>📲</span> Install app</button>
-      <div class="sb-tabs">
-        <button class="sb-tab" id="tabPages" data-tab="pages">📄 Documents</button>
-        <button class="sb-tab" id="tabMeetings" data-tab="meetings">📅 Meetings</button>
-        <button class="sb-tab" id="tabCrm" data-tab="crm">🏢 CRM</button>
-      </div>
-      <div id="paneCrm" class="hidden"></div>
-      <div id="paneMeetings" class="hidden">
-        <div class="sb-section"><div class="sb-label">Upcoming events</div><div id="upList"></div></div>
-        <div class="sb-section"><div class="sb-label">Meeting notes</div><div id="notesList"></div></div>
-      </div>
-      <div id="panePages">
-      <div class="sb-section" id="favSection">
-        <div class="sb-label">Favorites</div>
-        <div id="favList"></div>
-      </div>
-      <div class="sb-section hidden" id="privSection">
-        <div class="sb-label">🔒 Private <button class="icon-btn small" id="newPrivPage" title="New private page">＋</button></div>
-        <div id="privTree"></div>
-      </div>
-      <div class="sb-section">
-        <div class="sb-label">Team documents <button class="icon-btn small" id="newRootPage" title="New page">＋</button></div>
-        <div id="pageTree"></div>
-        <button class="sb-item muted" id="newPageBottom"><span>＋</span> New page</button>
-        <button class="sb-item muted" id="newDbBottom"><span>▦</span> New database</button>
-        <button class="sb-item muted" id="importDocs"><span>📥</span> Import files (.md, Notion, CSV)</button>
-      </div>
-      </div>
-      <div class="sb-foot">
-        <button class="sb-item" id="openTrash"><span>🗑️</span> Trash</button>
-        <div class="sync-status" id="syncStatus">Saved in this browser</div>
-        <div class="account" id="accountBox"></div>
-      </div>
-    </aside>
-
-    <main id="main">
-      <header id="topbar">
-        <button class="icon-btn" id="expandSidebar" title="Show sidebar">☰</button>
-        <nav id="breadcrumbs"></nav>
-        <div class="top-actions">
-          <span class="presence" id="presence"></span><span class="updated" id="updatedAt"></span>
-          <button class="icon-btn" id="aiBtn" title="AI assistant">✨</button>
-          <button class="icon-btn" id="commentsBtn" title="Comments">💬</button>
-          <button class="icon-btn" id="favBtn" title="Add to favorites">☆</button>
-          <button class="icon-btn" id="themeBtn" title="Toggle dark mode">◐</button>
-          <button class="icon-btn" id="moreBtn" title="More">⋯</button>
-        </div>
-      </header>
-      <section id="content"></section>
-    </main>
-  </div>
-
-  <div id="overlay" class="hidden"></div>
-  <div id="menu" class="popup hidden"></div>
-  <div id="toast" class="hidden"></div>
-  <input type="file" id="fileInput" class="hidden" multiple />
-
-  <script src="config.js?v=3"></script>
-  <script type="module" src="js/app.js?v=38"></script>
+  <h1>Hive has moved</h1>
+  <p>Hive is now at <a href="https://hive.arsaflex.com/">hive.arsaflex.com</a>.</p>
 </body>
 </html>
