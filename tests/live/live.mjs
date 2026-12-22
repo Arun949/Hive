@@ -9,6 +9,7 @@ const SITE = process.env.HIVE_URL || 'https://arunkumaraluru.dev/Hive/';
 const EMAIL = process.env.HIVE_TEST_EMAIL, PASS = process.env.HIVE_TEST_PASSWORD;
 const OUT = 'shots'; fs.mkdirSync(OUT, { recursive: true });
 const results = []; const errors = [];
+let expected403 = 0; // refusals the test causes on purpose
 const ok = (name, pass, info = '') => { results.push({ name, pass, info }); console.log((pass ? 'PASS ' : 'FAIL ') + name + (info ? ' - ' + info : '')); };
 
 const browser = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
@@ -204,7 +205,7 @@ try {
       return { refused: !!error && /HIVE_DENIED/.test(error.message), msg: error?.message || 'change was accepted' };
     }).catch((e) => ({ refused: false, msg: e.message }));
     if (rl.skip) console.log('SKIP server roles: ' + rl.skip);
-    else ok('database refuses CRM changes from non-admins', rl.refused, rl.msg);
+    else { ok('database refuses CRM changes from non-admins', rl.refused, rl.msg); if (rl.refused) expected403++; } // the browser logs that refusal as a 403
 
     // 9. Comments sync between people
     await A.evaluate((id) => window.hive.comments.add(id, { blockId: 'b1', text: 'Automated test comment @hive-test' }), coPage);
@@ -225,7 +226,8 @@ try {
     console.log('Cleaned up test meeting ' + meetingId);
   }
   const ignorable = /favicon|Failed to load resource: the server responded with a status of (404|401)/i; // 401 = our own "upload without sign-in" check
-  const real = errors.filter((e) => !ignorable.test(e));
+  let real = errors.filter((e) => !ignorable.test(e));
+  real = real.filter((e) => !(/status of 403/.test(e) && expected403-- > 0));
   ok('no JavaScript errors', real.length === 0, real.slice(0, 5).join(' | '));
   await browser.close();
   const failed = results.filter((r) => !r.pass);
