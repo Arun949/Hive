@@ -5,4 +5,8 @@ window.HIVE_CONFIG = {
   supabaseAnonKey: 'sb_publishable_JnVn0GsETQmDLEXnk8SNxA_J-7ZXtAo',
   // Image storage (Cloudflare Worker + R2, see cloudflare/worker.js)
   filesUrl: 'https://hive-files.aluruarunkumar19.workers.dev',
+  // Company shown under the app name, and its colours (light and dark mode)
+  company: 'ARSA flex',
+  accent: '#14845a',
+  accentDark: '#3ddc97',
 };

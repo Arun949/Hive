@@ -229,7 +229,7 @@ export function crmHome(app) {
   const box = h('div', { class: 'crm-app' });
   box.append(appHead('CRM', [greeting() + ', ' + name, h('span', { class: 'role-badge ' + (admin ? 't-violet' : 't-blue') }, admin ? 'Admin' : 'Employee')], [
     btn('📊 Stats', () => app.go(statsPage(app).id)),
-    admin ? btn('New customer', () => quickAdd(app, c.customers, 'Customer')) : null,
+    admin ? btn('New customer', () => import('./crmviews.js').then((m) => m.customerDialog(app))) : null,
     admin ? btn('New project', () => newProjectDialog(app)) : null,
     btn('＋ New ticket', () => newTicketDialog(app), 'primary')]));
   const open = (t) => app.go(c.tickets.id);

@@ -50,6 +50,23 @@ const COVERS = [
 
 
 
+// Company branding from config.js: the company name under the app name, and its colours.
+function applyBrand() {
+  const c = window.HIVE_CONFIG || {};
+  if (c.company) {
+    const el = document.getElementById('wsName');
+    if (el && !document.getElementById('wsCo')) {
+      const wrap = Object.assign(document.createElement('div'), { className: 'ws-titles' });
+      el.before(wrap); wrap.append(el, Object.assign(document.createElement('div'), { id: 'wsCo', className: 'ws-co', textContent: c.company }));
+    }
+  }
+  if (c.accent || c.accentDark) {
+    const st = document.getElementById('brandCss') || document.head.appendChild(Object.assign(document.createElement('style'), { id: 'brandCss' }));
+    st.textContent = (c.accent ? `:root:not(.dark){--accent:${c.accent};--accent-soft:color-mix(in srgb,${c.accent} 16%,#fff)}` : '') +
+      (c.accentDark ? `:root.dark{--accent:${c.accentDark};--accent-soft:color-mix(in srgb,${c.accentDark} 22%,#111)}` : '');
+  }
+}
+
 class App {
   store = new Store();
   current = null;
@@ -57,6 +74,7 @@ class App {
   prefs = JSON.parse(localStorage.getItem(PREF_KEY) || '{}');
 
   async start() {
+    applyBrand();
     useStore(this.store);
     this.applyTheme();
     this.bindChrome();
@@ -144,6 +162,7 @@ class App {
     $('content').append(h('div', { class: 'signin-wrap' }, h('div', { class: 'page signin-form' },
       h('img', { src: 'assets/logo.svg', class: 'signin-logo', alt: 'Hive' }),
       h('h1', {}, 'Sign in to ' + (this.prefs.wsName || 'Hive')),
+      window.HIVE_CONFIG?.company ? h('p', { class: 'signin-co' }, window.HIVE_CONFIG.company + ' team workspace') : null,
       h('div', { class: 'modal-body', style: 'padding:0' },
         h('label', {}, 'Email'), email, h('label', {}, 'Password'), passWrap),
       h('div', { class: 'btn-row' },
